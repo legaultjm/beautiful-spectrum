@@ -1,0 +1,13 @@
+[Unit]
+Description=Made-up music for trying the looks (runs only while the source is "demo")
+After=network.target
+
+[Service]
+User=@USER@
+ExecStart=@DIR@/render/spectrum-demo @DIR@/config.json
+AllowedCPUs=0-2
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

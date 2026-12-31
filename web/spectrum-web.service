@@ -1,0 +1,25 @@
+[Unit]
+Description=Spectrum display admin page and preview
+After=network.target
+
+[Service]
+User=spectrumweb
+Group=spectrumweb
+ExecStart=/usr/bin/python3 -I /opt/spectrum-web/server.py
+StateDirectory=spectrum-web
+StateDirectoryMode=0755
+Restart=always
+RestartSec=2
+# Live audio comes first.
+AllowedCPUs=0-2
+CPUWeight=10
+Nice=10
+MemoryMax=128M
+TasksMax=64
+# It may only write its own folder. NoNewPrivileges must stay off, or its sudo commands stop working.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

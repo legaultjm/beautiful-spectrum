@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""HTDemucs beside the live engine, for the "accurate" setting. Talks to big.h through shared memory.
+
+  big_model.py [SHARED_MEMORY_FILE]
+
+Works on the newest 2 s of sound, again and again, and answers with the part it hasn't given yet.
+The last 50 ms are held back, because sound after a moment helps to separate it.
+"""
+import mmap, os, sys, time
+import numpy as np, torch
+PATH = sys.argv[1] if len(sys.argv) > 1 else "/dev/shm/spectrum-big"
+IN, OUT, STEMS, WINDOW, AFTER = 1024, 512, 6, 689, 17
+NAMES = ("drums", "bass", "vocals", "other", "guitar", "piano")
+SIZE = 128 + 8 * IN + 8 * OUT + 1024 * IN + 1024 * STEMS * OUT
+DEV = "cuda" if torch.cuda.is_available() else "cpu"
+
+class Link:
+    def __init__(self):
+        with open(PATH, "r+b") as f:
+            self.id = os.fstat(f.fileno()).st_ino; m = mmap.mmap(f.fileno(), SIZE)
+        at = 0
+        def part(kind, *shape):
+            nonlocal at
+            a = np.ndarray(shape, kind, m, at); at += a.nbytes; return a
+        self.head, self.in_stamp, self.out_stamp = part("i8", 16), part("i8", IN), part("i8", OUT)
+        self.sound, self.out = part("f4", IN, 2, 128), part("f4", OUT, STEMS, 2, 128)
+    def replaced(self):
+        try: return os.stat(PATH).st_ino != self.id
+        except OSError: return True
+
+def load(stems):
+    if os.environ.get("BIG_FAKE"):  # tests: shares the sound out, no weights needed
+        def fake(x):
+            time.sleep(float(os.environ["BIG_FAKE"])); return torch.stack([x[0] * w for w in (.4, .3, .1, .2, 0, 0)])
+        return fake
+    from demucs.pretrained import get_model
+    m = get_model("htdemucs" if stems == 4 else "htdemucs_6s"); m = m.models[0] if hasattr(m, "models") else m
+    m.use_train_segment = False; m.to(DEV).eval()
+    order = [m.sources.index(n) for n in NAMES if n in m.sources]
+    def run(x):
+        with torch.autocast(DEV, dtype=torch.float16, enabled=DEV == "cuda"): y = m(x)[0, order].float()
+        return y if len(order) == STEMS else torch.cat([y, torch.zeros_like(y[:STEMS - len(order)])])
+    return run
+
+@torch.inference_mode()
+def main():
+    link, model, have, tail, given, last, took = None, None, 0, None, 0, 0, []
+    fade = np.arange(1, 129, dtype="f4") / 129
+    blocks = np.arange(WINDOW)
+    while True:
+        if link is None or (time.monotonic() - checked > 1 and link.replaced()):
+            try: link = Link()
+            except (OSError, ValueError): time.sleep(1); continue
+        checked = time.monotonic()
+        want = int(link.head[1])
+        if want not in (4, 6): time.sleep(.1); last = given = 0; tail = None; continue
+        if want != have:
+            model = None
+            if DEV == "cuda": torch.cuda.empty_cache()
+            model, have, took = load(want), want, []
+            for i in range(12):
+                a = time.monotonic(); model(torch.randn(1, 2, WINDOW * 128, device=DEV) * .1)[..., -1:].cpu()
+                if i > 3: took.append(time.monotonic() - a)
+            last = given = 0; tail = None
+        end = int(link.head[2])
+        if end < last: last = given = 0; tail = None  # the engine restarted
+        if end == last: time.sleep(.002); continue
+        start = time.monotonic(); last = end
+        k = end - WINDOW + blocks
+        x = link.sound[k % IN] * (link.in_stamp[k % IN] == k + 1)[:, None, None]
+        x = x.transpose(1, 0, 2).reshape(2, -1)
+        level = max(float(np.sqrt((x ** 2).mean())), 1e-6) * 10
+        first, stop = max(given, end - AFTER - 200, 0), end - AFTER
+        if stop <= first: time.sleep(.002); continue
+        y = model(torch.from_numpy(x / level).to(DEV)[None])
+        y = y[..., (first - end) * 128:].cpu().numpy() * level  # to the newest sample
+        if not np.isfinite(y).all(): continue
+        y = y.reshape(STEMS, 2, -1, 128).transpose(2, 0, 1, 3)
+        if tail is not None and tail[0] == first: y[0] = tail[1] * (1 - fade) + y[0] * fade
+        n = stop - first
+        at = np.arange(first, stop)
+        if int(link.head[2]) < end: continue
+        link.out[at % OUT] = y[:n]
+        link.out_stamp[at % OUT] = at + 1
+        given, tail = stop, (stop, y[n].copy())
+        took = (took + [time.monotonic() - start])[-50:]
+        slow = sorted(took)[int(len(took) * .95)]
+        # A block waits for the after-sound, the pass running when it arrives, and its own pass.
+        link.head[5] = int(np.ceil((2 * slow + .012) / .00290249)) + AFTER
+        link.head[6] = int(1e6 * np.median(took)); link.head[4] = have; link.head[3] = time.monotonic_ns()
+
+if __name__ == "__main__": main()

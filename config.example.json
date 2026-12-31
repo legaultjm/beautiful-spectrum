@@ -1,0 +1,7 @@
+{
+  "source": "auto",
+  "model": "instant",
+  "layout": "layers",
+  "brightness": 0.4,
+  "auto_scale": true
+}

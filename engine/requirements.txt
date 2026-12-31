@@ -1,0 +1,4 @@
+torch==2.16.0+cu132
+torchaudio==2.11.1+cu132
+demucs==4.1.0
+numpy==2.6.0

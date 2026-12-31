@@ -1,0 +1,121 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spectrum display</title><style>
+:root{color-scheme:dark;--dim:#a4abb5;--line:#444c58}*{box-sizing:border-box}
+body{margin:0;background:#0d0f12;color:#e8eaed;font:16px/1.45 system-ui,sans-serif}
+main{padding:16px clamp(12px,2vw,32px) 40px}h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 12px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:4px 16px;flex-wrap:wrap;margin-bottom:12px}#net{color:var(--dim)}
+#stage{display:flex;flex-direction:column;align-items:center;justify-content:center;background:#000;border-radius:8px;padding:10px}
+#stage canvas{display:block}#scale{height:24px;margin-top:4px}
+#stage.fill{position:fixed;inset:0;z-index:9;border-radius:0}
+#bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:10px 0 28px}#src{color:var(--dim);margin-right:auto}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:32px}
+label{display:grid;grid-template-columns:110px minmax(0,1fr);align-items:center;gap:10px;margin-bottom:10px}#bar label{display:flex;margin:0}
+select,button,input{font:inherit;color:inherit}label select{width:100%;min-width:0;overflow:hidden;text-overflow:ellipsis}.wide{grid-template-columns:minmax(0,1fr);gap:4px}#bar label select{width:auto}select,button{background:#262b33;border:1px solid var(--line);border-radius:6px;padding:8px 12px;min-height:42px}
+button{cursor:pointer}button:hover{background:#323944}:focus-visible{outline:2px solid #7ab8ff;outline-offset:2px}
+input[type=color]{width:64px;height:36px;padding:2px;background:#262b33;border:1px solid var(--line);border-radius:6px}input[type=range]{width:100%;accent-color:#7ab8ff}
+#linerow{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px 120px}[aria-pressed=true]{background:#e8eaed;color:#111}[aria-pressed=true]:hover{background:#fff}input[type=checkbox]{width:22px;height:22px;vertical-align:-5px;accent-color:#7ab8ff}.ends{display:flex;justify-content:space-between;font-size:13px}small{color:var(--dim);font-size:13px}dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:12px;margin:0 0 24px}dt{color:var(--dim);font-size:13px}dd{margin:0;font-variant-numeric:tabular-nums}
+.bad{color:#ff8a80}#said{min-height:1.5em;color:var(--dim);margin:4px 0}#acts button{margin:0 8px 8px 0}[hidden]{display:none!important}
+</style></head><body><main>
+<header><h1>Spectrum display</h1><span id="net" role="status">Connecting…</span></header>
+<div id="stage"><canvas id="leds" role="img" aria-label="Preview of the LED display"></canvas><canvas id="scale" aria-hidden="true"></canvas></div>
+<div id="bar"><span id="src"></span><label id="pick">Test pattern <select id="pattern"><option value="bars">Color bars</option><option value="grid">Grid</option><option value="dot">Moving dot</option></select></label><button id="full">Full screen</button></div>
+<div class="cols">
+<section><h2>Display</h2><form id="form">
+<label class="wide">Source <select name="source" aria-describedby="sourcenote"></select><small id="sourcenote">Line in, microphone, then test songs.</small></label><label>Look <select name="layout"></select></label>
+<label class="wide">Separation <select name="model" aria-describedby="modelnote"></select><small id="modelnote"></small></label>
+<label id="fillrow">Fill strength <input name="fill" type="range" min="0" max="1" step="0.01"></label>
+<label>White line <span><input type="checkbox" role="switch" name="total_line" aria-label="White line, all stems"> all stems</span></label>
+<div id="linerow" role="group" aria-label="White line mode"><button type="button" data-line="live">Live</button><button type="button" data-line="max">Max</button><button type="button" data-line="slow">Slow</button><button type="button" id="reset">Reset max</button></div>
+<label>Auto height <span><input type="checkbox" role="switch" name="auto_scale" aria-label="Auto height, quiet music fills the display"> fill the display<br><small>Has no effect on the demo.</small></span></label>
+<label id="scalerow">Adjusts over <span><input name="scale_seconds" type="range" min="2" max="60" step="1"><small id="secs"></small></span></label>
+<label>Stem focus <span><input name="stem_focus" type="range" min="0" max="100" step="1" aria-label="Stem focus, soft to sharp" aria-describedby="focusnote"><span class="ends"><span>soft</span><span>sharp</span></span><small id="focusnote">Has no effect on the demo.</small></span></label>
+<label>Band width <select name="band_width"><option value="1">1 pixel</option><option value="2">2 pixels</option></select></label>
+<label>Bass <span><input name="bass_width" type="range" min="2" max="10" step="0.5" aria-label="Bass detail to bass speed" aria-describedby="bassnote"><span class="ends"><span>Bass detail</span><span>Bass speed</span></span><small id="bassnote">Has no effect on the demo.</small></span></label>
+<label>Brightness <input name="brightness" type="range" min="0" max="1" step="0.01"></label>
+<label>Drums <input type="color" name="drums"></label><label>Bass <input type="color" name="bass"></label><label>Vocals <input type="color" name="vocals"></label><label>Other <input type="color" name="other"></label><label data-extra>Guitar <input type="color" name="guitar"></label><label data-extra>Piano <input type="color" name="piano"></label>
+</form><p id="said" role="status"></p></section>
+<section><h2>Engine</h2><dl id="engine"></dl><h2>Services</h2><dl id="units"></dl></section>
+<section><h2>Orin</h2><dl id="stats"></dl><div id="acts"><button data-a="restart-engine">Restart engine</button><button data-a="restart-web">Restart this page</button><button data-a="reboot">Restart Orin</button><button data-a="poweroff">Shut down Orin</button></div></section>
+</div></main><script>
+const $=id=>document.getElementById(id),STEMS=['drums','bass','vocals','other'],EXTRA=['guitar','piano'],stems=()=>cfg&&cfg.model==='accurate_6'?[...STEMS,...EXTRA]:STEMS,form=$('form'),stage=$('stage'),leds=$('leds'),scale=$('scale'),g=leds.getContext('2d'),sg=scale.getContext('2d');
+let cfg=null,layouts=[],engineOn=false,live=null,liveAt=-1e9,dirty=true,size=[128,32],zoneCount=4,mask=null,panel=null,shown='',axisKey='';
+// Linear light to sRGB, one entry per byte value. LEDs at 40% are bright but a screen at 40% is dull, so the preview is
+// lifted by 1/sqrt(brightness): the slider still shows, and nothing clips because frames never exceed the brightness.
+let SRGB,lift=0;function curve(b){b=Math.max(b,.01);if(b===lift)return;lift=b;SRGB=Uint8ClampedArray.from({length:256},(_,i)=>{const v=Math.min(1,i/255/Math.sqrt(b));return 255*(v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055)})}curve(1);
+const small=document.createElement('canvas'),s2=small.getContext('2d');let img=null;
+const hex=c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16));
+const isLive=()=>performance.now()-liveAt<1000&&!(cfg&&cfg.source==='off');
+
+function resize(){const[w,h]=size,d=devicePixelRatio||1,fill=stage.classList.contains('fill')||document.fullscreenElement===stage;
+ const availW=stage.clientWidth-20,availH=fill?innerHeight-60:innerHeight*.72,cell=Math.max(1,Math.floor(Math.min(availW*d/w,availH*d/h)));
+ leds.width=w*cell;leds.height=h*cell;leds.style.width=scale.style.width=w*cell/d+'px';leds.style.height=h*cell/d+'px';scale.width=w*cell;scale.height=24*d;
+ small.width=w;small.height=h;img=s2.createImageData(w,h);
+ mask=document.createElement('canvas');mask.width=leds.width;mask.height=leds.height;const m=mask.getContext('2d');m.beginPath();
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const cx=(x+.5)*cell,cy=(y+.5)*cell,r=cell*.42;m.moveTo(cx+r,cy);m.arc(cx,cy,r,0,7)}m.fill();panel=document.createElement('canvas');panel.width=mask.width;panel.height=mask.height;const q=panel.getContext('2d');q.fillStyle='#fff';q.fillRect(0,0,panel.width,panel.height);q.globalCompositeOperation='destination-in';q.drawImage(mask,0,0);dirty=true;shown=axisKey=''}
+
+// Round LEDs: scale the picture up hard-edged and cut it with the dots; behind them a soft copy as glow, then the panel.
+function paint(){s2.putImageData(img,0,0);const W=leds.width,H=leds.height;g.globalCompositeOperation='copy';g.globalAlpha=1;g.imageSmoothingEnabled=false;g.drawImage(small,0,0,W,H);
+ g.globalCompositeOperation='destination-in';g.drawImage(mask,0,0);
+ g.globalCompositeOperation='destination-over';g.globalAlpha=.3;g.imageSmoothingEnabled=true;g.drawImage(small,0,0,W,H);
+ g.globalAlpha=1;g.fillStyle='#000';g.fillRect(0,0,W,H);g.globalCompositeOperation='lighter';g.globalAlpha=.05;g.drawImage(panel,0,0);g.globalAlpha=1}
+
+const patterns={bars(p,w,h){stems().forEach((s,k,all)=>{const c=hex(cfg?cfg.colors[s]:'#888888');for(let y=0;y<h;y++)for(let x=Math.ceil(k*w/all.length);x<(k+1)*w/all.length;x++)p(x,y,c)})},
+ grid(p,w,h){for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(x%8===0||y%8===0||x===w-1||y===h-1)p(x,y,x===0&&y===0?[255,40,40]:[90,110,130])},
+ dot(p,w,h,t){const n=(t/30|0)%(w*h);p(n%w,n/w|0,[255,255,255])}};
+
+function tick(t){requestAnimationFrame(tick);const on=isLive(),w=on?live.w:128,h=on?live.h:32;
+ if(w!==size[0]||h!==size[1]){size=[w,h];resize()}
+ const name=$('pattern').value,key=on?'live':name+JSON.stringify(cfg&&[cfg.colors,cfg.model])+(name==='dot'?t/30|0:'');
+ if(on?!dirty:key===shown)return;dirty=false;shown=key;const D=img.data;
+ if(on){const S=live.px;for(let i=0,j=0;i<S.length;i+=3,j+=4){D[j]=SRGB[S[i]];D[j+1]=SRGB[S[i+1]];D[j+2]=SRGB[S[i+2]];D[j+3]=255}}
+ else{for(let j=0;j<D.length;j+=4){D[j]=D[j+1]=D[j+2]=0;D[j+3]=255}patterns[name]((x,y,c)=>{const j=(y*w+x)*4;D[j]=c[0];D[j+1]=c[1];D[j+2]=c[2]},w,h,t)}
+ paint();label(on);axis(on)}
+
+function label(on){const off=cfg&&cfg.source==='off';$('pick').hidden=on||(engineOn&&!off);
+ $('src').textContent=on?'Live from the engine, '+size.join(' × '):off?'Source is off, showing a test pattern':engineOn?'The engine is running but sending no frames':'The engine is not running, showing a test pattern'}
+
+// Logarithmic 20 Hz to 20 kHz: x = width * log10(f/20) / 3.
+function axis(on){const kind=on&&cfg?(layouts.find(l=>l.id===cfg.layout)||{}).scale:null,k=[kind,scale.width,zoneCount].join();if(k===axisKey)return;axisKey=k;
+ scale.style.visibility=kind?'visible':'hidden';const W=scale.width,H=scale.height,d=H/24;sg.clearRect(0,0,W,H);if(!kind)return;
+ const zones=kind==='zones'?zoneCount:1,zw=Math.floor(size[0]/zones)*W/size[0],all=[20,50,100,200,500,1e3,2e3,5e3,1e4,2e4],few=zw<130*d?[1e3]:zw<260*d?[100,1e3,1e4]:[50,200,1e3,5e3],text=zones>1?few:all;
+ sg.strokeStyle=sg.fillStyle='#a4abb5';sg.lineWidth=d;sg.font=(zones===1&&W<460*d?9:12)*d+'px system-ui';
+ for(let z=0;z<zones;z++)for(const f of all){const x=z*zw+zw*Math.log10(f/20)/3,at=Math.min(Math.max(x,z*zw+d/2),(z+1)*zw-d/2);sg.beginPath();sg.moveTo(at,0);sg.lineTo(at,5*d);sg.stroke();
+  if(text.includes(f)){sg.textAlign=f===20?'left':f===2e4?'right':'center';sg.fillText(f<1e3?f:f/1e3+'k',at,19*d)}}}
+
+async function watch(){for(;;){try{const r=await fetch('/api/frames');if(!r.ok)throw 0;const rd=r.body.getReader();let buf=new Uint8Array(0);
+ for(;;){const{done,value}=await rd.read();if(done)break;const j=new Uint8Array(buf.length+value.length);j.set(buf);j.set(value,buf.length);buf=j;
+  for(;;){if(buf.length<4)break;const w=buf[0]|buf[1]<<8,h=buf[2]|buf[3]<<8,n=4+w*h*3;if(buf.length<n)break;if(w){live={w,h,px:buf.slice(4,n)};liveAt=performance.now();dirty=true}buf=buf.slice(n)}}}catch{}
+ await new Promise(r=>setTimeout(r,2000))}}
+
+const SOURCES={auto:'Best available',mic:'Microphone only',file:'Test songs',demo:'Demo',off:'Off',line:'Line in only'},PLAYING={line:'Line in',mic:'Microphone',file:'Test songs',demo:'Demo',off:'Nothing, source is off'};
+const MODELS={instant:'Instant',accurate:'Accurate',accurate_6:'Accurate, with guitar and piano'},MODEL_NOTE=m=>(m==='instant'?'No added delay.':'About 0.3 seconds behind the sound.')+' Has no effect on the demo.';
+const running=e=>e.model_state==='loading'?'Loading…':(e.model_state==='failed'?"Couldn't start, using ":'')+(MODELS[e.model]||e.model);
+const put=(el,rows)=>el.replaceChildren(...rows.map(([k,v,bad])=>{const d=document.createElement('div'),t=document.createElement('dt'),b=document.createElement('dd');t.textContent=k;b.textContent=v;if(bad)b.className='bad';d.append(t,b);return d}));
+const val=(v,u,p=0)=>v==null?'unknown':v.toFixed(p)+u;
+const nothing=()=>'Nothing: '+({line:'no line input plugged in',mic:'microphone missing or busy'}[cfg&&cfg.source]||'no input found');
+let loudUntil=-1;
+// Stays red for 3 seconds, so a short peak can be read.
+function peak(e){if(e.source!=='line'||e.peak_db==null)return loudUntil=-1,'unknown';if(e.peak_db>=-1)loudUntil=performance.now()+3000;return val(e.peak_db,' dB',1)+(performance.now()<loudUntil?'. Too loud, turn it down':'')}
+async function poll(){try{const r=await fetch('/api/status');if(!r.ok)throw 0;const{machine:m,engine:e}=await r.json(),min=m.uptime_s/60|0;$('net').textContent='Connected to '+m.host;
+ zoneCount=e&&e.stems||4;if(!!e!==engineOn){engineOn=!!e;shown=''}
+ put($('engine'),e?[['State','running'],['Playing',e.source==='none'?nothing():PLAYING[e.source]||e.source||'unknown',e.source==='none'],['Separation running',e.model_state?running(e):'unknown',e.model_state==='failed'],['Delay',e.model_state&&e.delay_ms!=null?val(e.delay_ms,' ms'):'unknown'],['Frame rate',val(e.fps,' fps')],['Behind',val(e.behind_ms,' ms',1),e.behind_ms>100],['Slowest blocks',val(e.block_ms_p99,' ms',1)],['Late blocks',val(e.late_blocks,'')],['Input level',/^(line|mic|file)$/.test(e.source)?val(e.level_db,' dB'):'unknown'],['Input peak',peak(e),performance.now()<loudUntil]].filter(r=>r[1]!=='unknown'):[['State','stopped']]);
+ put($('stats'),[['Temperature',val(m.temp_c,' °C'),m.temp_c>85],['Fan',val(m.fan_rpm,' rpm')],['GPU load',val(m.gpu_load_pct,'%')],['GPU clock',val(m.gpu_mhz,' MHz')],['CPU load',m.load.toFixed(2)+' of '+m.cores],['CPU clock',val(m.cpu_mhz,' MHz')],['Memory',(m.mem_used_mb/1024).toFixed(1)+' of '+(m.mem_total_mb/1024).toFixed(1)+' GB'],['Disk free',m.disk_free_gb+' GB',m.disk_free_gb<5],['Power mode',m.power_mode],['Running for',(min/60|0)+' h '+min%60+' min']]);
+ put($('units'),Object.entries(m.units).map(([k,v])=>[k,k==='nvpmodel'&&v==='inactive'?'done':v,v==='failed']))}catch{$('net').textContent='Not connected, retrying…'}setTimeout(poll,1000)}
+
+const secs=()=>$('secs').textContent=form.scale_seconds.value+' seconds';form.scale_seconds.oninput=secs;
+function fillForm(){if(![...form.source.options].some(o=>o.value===cfg.source))form.source.add(new Option(SOURCES[cfg.source]||cfg.source,cfg.source));$('sourcenote').hidden=cfg.source!=='auto';curve(cfg.brightness);$('modelnote').textContent=MODEL_NOTE(cfg.model);document.querySelectorAll('[data-extra]').forEach(l=>l.hidden=cfg.model!=='accurate_6');for(const k of['source','model','layout','band_width','bass_width','brightness','fill','scale_seconds','stem_focus'])form[k].value=cfg[k];form.auto_scale.checked=cfg.auto_scale;$('scalerow').hidden=!cfg.auto_scale;secs();form.total_line.checked=cfg.total_line;$('fillrow').hidden=cfg.layout!=='outline';$('linerow').hidden=!cfg.total_line;$('reset').hidden=cfg.total_line_mode!=='max';
+ document.querySelectorAll('[data-line]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.line===cfg.total_line_mode));for(const s of[...STEMS,...EXTRA])form[s].value=cfg.colors[s];shown='';dirty=true;axisKey=''}
+async function load(){try{const r=await fetch('/api/settings');if(!r.ok)throw 0;const j=await r.json();cfg=j.settings;layouts=j.layouts;
+ form.source.replaceChildren(...j.sources.map(s=>new Option(SOURCES[s]||s,s)));form.model.replaceChildren(...j.models.map(m=>new Option(MODELS[m]||m,m)));form.layout.replaceChildren(...layouts.map(l=>new Option(l.label,l.id)));fillForm()}catch{setTimeout(load,2000)}}
+const post=(url,body)=>fetch(url,{method:'POST',headers:{'X-Spectrum':'1','Content-Type':'application/json'},body:JSON.stringify(body||{})});
+form.onsubmit=e=>e.preventDefault();
+async function save(body){try{const r=await post('/api/settings',body),j=await r.json();if(!r.ok)throw j.error;cfg=j.settings;$('said').textContent='Saved'}catch(x){$('said').textContent=typeof x==='string'?'Not saved: '+x:'Not saved: could not reach the Orin'}if(cfg)fillForm()}
+form.onchange=e=>{const t=e.target,k=t.name,v=t.value;save([...STEMS,...EXTRA].includes(k)?{colors:{[k]:v.toUpperCase()}}:{[k]:t.type==='checkbox'?t.checked:t.type==='range'||k==='band_width'?+v:v})};
+document.querySelectorAll('[data-line]').forEach(b=>b.onclick=()=>save({total_line_mode:b.dataset.line}));$('reset').onclick=()=>save({total_line_reset:cfg.total_line_reset+1});
+document.querySelectorAll('[data-a]').forEach(b=>b.onclick=async()=>{const a=b.dataset.a,ask={'restart-engine':'Restart the engine? The display stops for a few seconds.',reboot:'Restart the Orin? Anything running on it stops.',poweroff:'Shut down the Orin? You will need to turn it on by hand.'}[a];if(ask&&!confirm(ask))return;
+ try{const r=await post('/api/action/'+a);$('net').textContent=r.ok?'Sent. Reconnecting…':'The Orin refused that'}catch{$('net').textContent='Could not reach the Orin'}});
+// Phones without full-screen support get a page-filling view instead; tap to leave it.
+$('full').onclick=()=>stage.requestFullscreen?stage.requestFullscreen().catch(()=>stage.classList.add('fill')):stage.classList.add('fill');
+stage.onclick=()=>stage.classList.remove('fill');addEventListener('keydown',e=>e.key==='Escape'&&stage.classList.remove('fill'));
+$('pattern').onchange=()=>shown='';new ResizeObserver(resize).observe(stage);addEventListener('resize',resize);resize();requestAnimationFrame(tick);load();poll();watch();
+</script></body></html>

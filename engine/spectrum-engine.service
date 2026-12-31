@@ -1,0 +1,16 @@
+[Unit]
+Description=Live stem spectrum engine
+After=sound.target network.target
+
+[Service]
+User=@USER@
+SupplementaryGroups=audio
+WorkingDirectory=@DIR@/engine
+ExecStart=@DIR@/engine/engine @DIR@/models/native/network.dat @DIR@/models/native/head.dat --file @DIR@/music.f32 --mic-cal @DIR@/calibration/mic.txt --config @DIR@/config.json --rt
+LimitRTPRIO=50
+LimitMEMLOCK=infinity
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

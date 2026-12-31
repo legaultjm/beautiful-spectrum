@@ -1,0 +1,2 @@
+# The admin page may restart and shut down the Orin and restart the engine, and nothing else.
+spectrumweb ALL=(root) NOPASSWD: /usr/bin/systemctl reboot, /usr/bin/systemctl poweroff, /usr/bin/systemctl restart spectrum-engine.service
