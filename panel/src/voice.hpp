@@ -33,7 +33,7 @@ public:
         const uint8_t* p = connected ? connected_start : missing_start;
         const uint8_t* end = connected ? connected_end : missing_end;
         digitalWrite(AMP, HIGH);
-        silence(60);
+        silence(600);  // the amplifier needs a moment: with 60 ms the first word was cut off
         int16_t out[256];
         while (p + 1 < end) {
             size_t n = 0;
