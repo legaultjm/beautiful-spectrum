@@ -41,13 +41,10 @@ def load(stems):
     m = get_model("htdemucs" if stems == 4 else "htdemucs_6s"); m = m.models[0] if hasattr(m, "models") else m
     m.use_train_segment = False; m.to("cuda").eval()
     order = [m.sources.index(n) for n in NAMES if n in m.sources]
-    done = torch.cuda.Event(blocking=True)
     def run(x, n):
         out = np.zeros((STEMS, 2, n), "f4")
         with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16):
-            y = m(torch.from_numpy(x).to("cuda")[None])[0, order][..., -n:].float()
-            done.record(); done.synchronize()  # sleeps; asking for the result at once would keep a core busy
-            out[:len(order)] = y.cpu().numpy()
+            out[:len(order)] = m(torch.from_numpy(x).to("cuda")[None])[0, order][..., -n:].float().cpu().numpy()
         return out
     return run
 
