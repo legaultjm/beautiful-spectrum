@@ -2,8 +2,8 @@
 
 Why the parts and methods were chosen, with measurements. To build one, start with the [build guide](build.md).
 
-**Revision:** 2.9 (design history, newest last). 2.1 committed the software to the Orin Nano. 2.2 sends frames to the display over dedicated Wi-Fi instead of USB. 2.3 compares sound inputs and adds mic and line mixing on the Orin. 2.4 settles on the UMIK-1 already owned. 2.5 adds measured separation speed from the Orin and moves stage 1 separation to the CPU. 2.6 has one band per pixel down to 20 Hz, see-through stem layers, and measured stem quality. 2.7 adds the working microphone input. 2.8 replaces the sound input plan: one stereo feed from a mixer into a USB line input, with the microphone as fallback. 2.9 runs all separation on the GPU with HTDemucs, about 0.2 s behind the sound; the CPU model (StemgenRT) and its timing below are history.
-**Date:** 2026-12-30
+**Revision:** 2.10 (design history, newest last). 2.1 committed the software to the Orin Nano. 2.2 sends frames to the display over dedicated Wi-Fi instead of USB. 2.3 compares sound inputs and adds mic and line mixing on the Orin. 2.4 settles on the UMIK-1 already owned. 2.5 adds measured separation speed from the Orin and moves stage 1 separation to the CPU. 2.6 has one band per pixel down to 20 Hz, see-through stem layers, and measured stem quality. 2.7 adds the working microphone input. 2.8 replaces the sound input plan: one stereo feed from a mixer into a USB line input, with the microphone as fallback. 2.9 runs all separation on the GPU with HTDemucs, about 0.2 s behind the sound; the CPU model (StemgenRT) and its timing below are history. 2.10 replaces the estimated latency budget with measurements.
+**Date:** 2026-12-31
 **Status:** Draft for review. Separation speed has been measured on the Orin (section 6.4). The live engine and the UMIK-1 input run on the Orin; line input is built and tested with simulated devices, not yet with a real one. The panels and their Wi-Fi link are not built yet.
 
 ### What changed from 1.0
@@ -218,7 +218,7 @@ The Orin is new and the microSD card is blank, so this is a clean install with n
 - **INT8** only if FP16 is too slow, and only after listening tests.
 - **Real-time kernel** only if audio dropouts remain after the steps above. NVIDIA labels its Orin version [developer-preview quality](https://docs.nvidia.com/jetson/archives/r39.2.2/DeveloperGuide/SD/Kernel/RealTimeKernel.html).
 
-**Motion never waits for the model.** Bar height comes straight from the incoming audio. The model only decides color, meaning each stem's share of each band. If separation is late, the bars still move on the beat and the last colors hold.
+**Bars and colors belong to the same moment (since 2.9).** Bar height comes from the incoming audio, held back until the model has separated it. The model only decides color, meaning each stem's share of each band. If a block is missing, the bars still move and the last colors hold.
 
 ### 6.4 Benchmark results
 
@@ -323,17 +323,37 @@ Up to 128×64, panel data should fit in the ESP32's internal memory. Wi-Fi uses 
 - Before plugging in USB for bench tests while the 5 V supply is also on, check the driver board's schematic for back-feed protection between USB and the 5 V input. I could not confirm this.
 - Fuse the 5 V output, and check polarity before first power-up. Reversed power destroys panels.
 
-## 11. Latency budget
+## 11. Latency
 
-| Stage | Estimate |
-|---|---|
-| USB capture | 5–10 ms |
-| Separation, stage 1, with three-block buffer (color only) | 16–19 ms |
-| Band filters | 1–10 ms above 700 Hz, up to about 85 ms in the lowest bass |
-| Render, Wi-Fi, panel refresh | 20–45 ms, with occasional spikes |
-| **Total, bars** | **about 30–65 ms, up to 140 ms in the lowest bass** |
+Measured on the Orin on 2026-12-31: six stems, microphone, MAXN SUPER.
 
-This is inside the original 150–200 ms target. A stage 2 model adds 25–110 ms to color changes, but not to bar movement. These are planning estimates until measured.
+| Stage | Delay | How it was found |
+|---|---|---|
+| Capture buffer | median 1 ms, 95th percentile 3 ms | ALSA status, 206 readings. Leaves out the microphone and USB |
+| Engine, sound to picture | 183–189 ms | `delay_ms` in the status file |
+| of that, sound after the drawn moment | 49 ms | 17 blocks, fixed in `big_model.py` |
+| of that, two passes | about 110 ms | One pass: median 53 ms |
+| of that, margin | about 24 ms | 12 ms in `big_model.py`, 4 blocks in `engine.cpp` |
+| Engine to a viewer on the Orin | median 0.33 ms, 95th percentile 0.44 ms | 1,201 frames, before the page moved to a WebSocket |
+| Wired home network | 0.2 ms | 50 pings |
+| **Sound in the engine to a frame at a viewer on the Orin** | **214–218 ms** | Sound level against picture brightness, two runs |
+| Browser and screen | 10–40 ms | Estimate |
+| Network to the panels and their refresh | 5–20 ms | Estimate; replaces the browser and screen |
+
+The 214–218 ms also hold the wait for the next frame (up to 17 ms), drawing, and the bars' own rise. The room was mostly quiet, so the match was weak (correlation 0.28 to 0.41, against about 0.02 at other delays), but both runs agree with the stages above. It should be repeated with music.
+
+**Rise time of a band** after a steady tone starts, to within 6 dB of its final level:
+
+| Band | `bass_width` 5 Hz | `bass_width` 10 Hz |
+|---|---|---|
+| 39–98 Hz | about 100 ms | about 50 ms |
+| 198 Hz | 48 ms | 48 ms |
+| 1 kHz | 10 ms | 10 ms |
+| 4 kHz | 4 ms | 4 ms |
+
+**The graphics chip is the limit:** 98% busy at its top clock, with 35% of the memory speed used and about half of the 8 GB free. Even an infinitely fast chip would leave about 105 ms. Still to test, once the line input works: windows shorter than 2 s, and less sound after the drawn moment.
+
+**Why the bars wait for the colors:** in a test on 17 clips, live bars with colors 167 ms or more late got about 60% of the colors right, against 84% when both belonged to the same moment.
 
 ## 12. Software
 
@@ -348,7 +368,7 @@ This is inside the original 150–200 ms target. A stage 2 model adds 25–110 m
 3. Done: UMIK-1. Next: connect the mixer and the USB line input; check level, hum and a 20 Hz–20 kHz sweep.
 4. Bring up the panels and driver board with test patterns.
 5. Join the two halves over Wi-Fi and run the test in section 8.1. Bench-test over USB first if it helps.
-6. Measure end-to-end delay with a phone's slow-motion camera.
+6. Done from the engine to a viewer on the Orin (section 11). Next: measure to the panels with a phone's slow-motion camera.
 7. Start the custom Orin model (section 5, stage 2).
 
 ## 14. Open items

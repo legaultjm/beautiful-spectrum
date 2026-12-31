@@ -87,6 +87,7 @@ Measured on a Jetson Orin Nano 8 GB in its fastest mode, MAXN SUPER:
 The browser and screen come on top. Low notes rise more slowly, by up to 0.1 s, because their bands are narrow. The panels will get their frames straight from the engine, so their delay replaces the browser's.
 
 - **One pass** works through 2 seconds of sound in about 53 ms, with four or six stems. `torch.compile` halved that from 104 ms, with the same colors in 99.95% of cases.
+- **Bars and colors wait for each other.** Drawing the bars at once with late colors got only about 60% of the colors right in a test, against 84%.
 - **The graphics chip is the limit,** at 83 to 98% load. Memory isn't: about half of the 8 GB is free, and memory speed is 35% used.
 - **60 frames a second,** at about 61 °C and 17 W. In a silent room the model rests, and the whole Orin drops to about 6 W.
 
@@ -129,7 +130,7 @@ The tests use a stand-in for the model. The real one needs an NVIDIA graphics ch
 ## Still to come
 
 - The line input with real hardware, fed by a mixer
-- A shorter delay: shorter passes, less waiting for following sound, or bars that move at once while the colors follow
+- A shorter delay: shorter passes and less waiting for following sound
 - The panels: ESP32-S3 firmware and its own Wi-Fi link
 - Stem colors that don't turn brown where they overlap
 - Scores for guitar and piano
