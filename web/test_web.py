@@ -2,7 +2,7 @@
 """Tests the admin page on a private copy of the server, so the real page, its settings and its viewers are left alone.
 Run on the Orin: flock ~/spectrum/orin.lock python3 test_web.py
 It never presses the engine, restart or shutdown buttons."""
-import atexit, http.client, json, os, random, shutil, socket, struct, subprocess, sys, tempfile, time
+import atexit, base64, hashlib, http.client, json, os, random, shutil, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 PORT, FEED = 8181, 5105
@@ -48,20 +48,41 @@ def setting(**body):
 
 
 class Viewer:
-    def __init__(self):
-        self.s = socket.create_connection((IP, PORT), 5)
-        self.s.sendall(f"GET /api/frames HTTP/1.1\r\nHost: {ME}\r\n\r\n".encode())
+    """The page's way in is a WebSocket; plain=True reads the same frames as one long reply. receive: size of a small buffer."""
+    def __init__(self, plain=False, origin=f"http://{ME}", receive=None):
+        self.plain, self.s = plain, socket.socket()
+        self.s.settimeout(5)
+        if receive:
+            self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, receive)
+        self.s.connect((IP, PORT))
+        key = base64.b64encode(os.urandom(16)).decode()
+        ws = "" if plain else f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {key}\r\nOrigin: {origin}\r\n"
+        self.s.sendall(f"GET /api/frames HTTP/1.1\r\nHost: {ME}\r\n{ws}\r\n".encode())
         self.f = self.s.makefile("rb")
         self.status = int(self.f.readline().split()[1])
-        while self.f.readline() not in (b"\r\n", b""):
-            pass
+        head = b""
+        while (line := self.f.readline()) not in (b"\r\n", b""):
+            head += line
+        self.accepted = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()) in head
+
+    def message(self):
+        if self.plain:
+            head = self.f.read(4)
+            w, h = struct.unpack("<HH", head)
+            return head + self.f.read(w * h * 3)
+        kind, n = self.f.read(2)
+        assert kind == 130 and n < 128  # one whole binary message, not masked
+        n = struct.unpack(">H", self.f.read(2))[0] if n == 126 else struct.unpack(">Q", self.f.read(8))[0] if n == 127 else n
+        return self.f.read(n)
 
     def frame(self, seconds=3):
         end = time.time() + seconds
         while time.time() < end:
-            w, h = struct.unpack("<HH", self.f.read(4))
+            m = self.message()
+            w, h = struct.unpack("<HH", m[:4])
+            assert len(m) == 4 + w * h * 3
             if w:
-                return w, h, self.f.read(w * h * 3)
+                return w, h, m[4:]
         return None
 
     def close(self):
@@ -258,9 +279,71 @@ send(packets(11, e, 64, 64, 7))
 check("next viewer gets frames too", v.frame() == (64, 64, e))
 more = [Viewer() for _ in range(4)]
 got = [x.status for x in more]
-check("fifth viewer refused", got == [200, 200, 200, 503], got)
+check("fifth viewer refused", got == [101, 101, 101, 503], got)
 for x in more + [v]:
     x.close()
+time.sleep(1.3)
+check("frames refused to another website's WebSocket", [Viewer(origin=o).status for o in ("http://evil.example", "null", "")] == [403] * 3)
+v = [Viewer() for _ in range(4)]
+check("WebSocket handshake", all(x.status == 101 and x.accepted for x in v))
+for x in v:
+    x.s.sendall(b"\x88\x80abcd")  # goodbye, as a browser sends it; the connection itself stays open
+time.sleep(1.3)
+got = [Viewer(plain=True) for _ in range(4)]
+check("a goodbye frees the place at once", [x.status for x in got] == [200] * 4)
+time.sleep(0.2)
+big = picture(6, 300, 100)
+send(packets(12, big, 300, 100, 1))
+check("plain stream gives the same frames, also big ones", [x.frame() for x in got] == [(300, 100, big)] * 4)
+for x in v + got:
+    x.s.close(); x.f.close()
+time.sleep(1.3)
+v = Viewer()
+time.sleep(0.2)
+send(packets(13, big, 300, 100, 1))
+check("big frame in one WebSocket message", v.frame() == (300, 100, big))
+v.close()
+
+
+# Falling behind: every frame carries its number, so its age is known
+def ages(rate=None, pause=0, seconds=4, **how):
+    """Ages in ms of the frames a viewer gets that reads rate bytes a second, or first stops reading for a while."""
+    time.sleep(1.3)
+    x, sent, out, start, n, got = Viewer(**how), {}, [], time.time(), 0, 0
+    x.s.settimeout(0.005)
+    data = b""
+    while time.time() - start < pause + seconds:
+        if time.time() - start >= n / 60:
+            n += 1
+            sent[n] = time.time()
+            send(packets(20000 + n, struct.pack("<I", n) + bytes(W * H * 3 - 4)))
+        if time.time() - start < pause or rate and got > rate * (time.time() - start):
+            time.sleep(0.001)
+            continue
+        try:
+            d = x.s.recv(4096 if rate else 65536)
+        except TimeoutError:
+            continue
+        got += len(d)
+        data += d
+        while len(data) >= (skip := 4) + 4 + W * H * 3 or data[:2] == b"\x82\x04" and len(data) >= 6:
+            if data[1] == 4:  # keep-alive
+                data = data[6:]
+                continue
+            number = struct.unpack("<I", data[skip + 4:skip + 8])[0]
+            out.append((time.time() - start - pause, 1000 * (time.time() - sent[number])))
+            data = data[skip + 4 + W * H * 3:]
+    x.close()
+    return out
+
+
+got = [a for _, a in ages(seconds=3)]
+check("a normal viewer gets frames at once", len(got) > 170 and sorted(got)[len(got) // 2] < 10, f"median {sorted(got)[len(got) // 2]:.1f} ms")
+got = [a for t, a in ages(rate=400e3, seconds=6, receive=8192) if t > 3]
+check("a slow connection skips frames instead of falling behind", len(got) > 60 and max(got) < 250, f"oldest {max(got):.0f} ms, {len(got) / 3:.0f} fps")
+got = ages(pause=4, seconds=1)
+fresh = next((t for t, a in got if a < 50), 9)
+check("after a pause the newest frame is there at once", fresh < 0.1, f"first frame {got[0][1]:.0f} ms old, a fresh one {1000 * fresh:.0f} ms later, {sum(a >= 50 for _, a in got)} old ones before it")
 
 # Load at 60 frames a second
 pid = server.pid

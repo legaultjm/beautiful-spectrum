@@ -7,7 +7,7 @@ then whole rows of 3 bytes per pixel, linear light. Test patterns are drawn in t
 
 There is no password: anyone on the home network can open this page.
 """
-import ipaddress, json, math, os, re, shutil, socket, struct, subprocess, tempfile, threading, time
+import base64, hashlib, ipaddress, json, math, os, re, select, shutil, socket, struct, subprocess, tempfile, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -17,6 +17,7 @@ CONFIG = Path(os.environ.get("SPECTRUM_CONFIG", "/var/lib/spectrum-web/config.js
 STATUS_FILES = [Path(os.environ.get("SPECTRUM_STATUS", "/dev/shm/spectrum-status.json")), Path("/dev/shm/spectrum-demo-status.json")]  # engine, demo
 MAX_VIEWERS, MAX_CONNECTIONS, MAX_BODY = 4, 32, 4096
 MAX_W, MAX_H, HOLD_S = 512, 256, 0.012
+SEND_BUFFER = 16384  # bytes a viewer's connection may hold back; Linux doubles it
 MODEL_WAIT_S = float(os.environ.get("SPECTRUM_MODEL_WAIT", 60))  # how long the chosen separation may take to start before the page says that it couldn't
 
 # The one list of looks. Add a line here when the engine gains one.
@@ -355,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         for k, v in (("Content-Type", kind), ("Content-Length", len(body)), ("Cache-Control", "no-store"),
                      ("X-Frame-Options", "DENY"), ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
-                     ("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")):
+                     ("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws:; script-src 'unsafe-inline'; style-src 'unsafe-inline'")):
             self.send_header(k, str(v))
         self.end_headers()
         self.wfile.write(body)
@@ -404,7 +405,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send(202 if done.returncode == 0 else 500, {"ok": done.returncode == 0})
 
     def frames(self):
-        """Endless reply: u16 width, u16 height, then width*height*3 bytes, repeated. 0x0 is a keep-alive."""
+        """Endless frames: u16 width, u16 height, then width*height*3 bytes. 0x0 is a keep-alive.
+
+        The page asks for a WebSocket, one message a frame. Plain GET gives the same bytes in one stream, for scripts;
+        some browsers hold back the end of a frame there until the next one comes."""
+        key = self.headers.get("Sec-WebSocket-Key") if self.headers.get("Upgrade", "").lower() == "websocket" else None
+        # Browsers let any website open a WebSocket, so this one must come from our own page.
+        if key and self.headers.get("Origin", "").lower() != "http://" + self.headers["Host"].lower():
+            return self.send(403, {"error": "refused"})
         with feed.cond:
             if feed.viewers >= MAX_VIEWERS:
                 full = True
@@ -416,15 +424,36 @@ class Handler(BaseHTTPRequestHandler):
         if full:
             return self.send(503, {"error": "too many viewers"})
         try:
-            self.send_response(200)
-            self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Cache-Control", "no-store")
+            # Send each frame at once, and let only about two wait inside the system. A slow connection then skips
+            # frames; with the usual buffers it would show every frame, seconds late.
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)
+            if key:
+                self.protocol_version = "HTTP/1.1"
+                self.send_response(101)
+                self.send_header("Upgrade", "websocket")
+                self.send_header("Connection", "Upgrade")
+                self.send_header("Sec-WebSocket-Accept", base64.b64encode(
+                    hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode())
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "no-store")
             self.end_headers()
             while True:
                 with feed.cond:
                     feed.cond.wait_for(lambda: feed.serial != serial, timeout=1)
                     new, serial, frame = feed.serial != serial, feed.serial, feed.frame
-                self.wfile.write(struct.pack("<HH", frame[0], frame[1]) + frame[2] if new else b"\0\0\0\0")
+                body = struct.pack("<HH", frame[0], frame[1]) + frame[2] if new else b"\0\0\0\0"
+                if key:  # one unmasked binary message
+                    n = len(body)
+                    body = (struct.pack(">BB", 130, n) if n < 126 else struct.pack(">BBH", 130, 126, n) if n < 65536
+                            else struct.pack(">BBQ", 130, 127, n)) + body
+                self.wfile.write(body)
+                if select.select([self.connection], [], [], 0)[0]:
+                    said = self.connection.recv(4096)
+                    if not said or key and said[0] & 15 == 8:  # hung up, or a WebSocket goodbye
+                        break
         except OSError:
             pass  # viewer left
         finally:
