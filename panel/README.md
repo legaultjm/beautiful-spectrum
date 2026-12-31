@@ -1,6 +1,6 @@
 # Panel board
 
-Firmware for the ESP32-S3 board that drives two 64×32 HUB75 panels side by side (128×32). It hosts its own Wi-Fi network, only the Orin joins it, and it shows the finished frames the engine sends. **Tested on the board without panels on December 31, 2026: 7,200 of 7,200 frames arrived in two minutes. Not tested with panels yet.**
+Firmware for the ESP32-S3 board that drives two 64×32 HUB75 panels side by side (128×32). It hosts its own Wi-Fi network, only the Orin joins it, and it shows the finished frames the engine sends. **Tested on the board without panels on December 31, 2026: 7,200 of 7,200 frames arrived and were drawn in two minutes. Not tested with panels yet.**
 
 Board: Seengreat RGB Matrix HUB75 S3 (ESP32-S3-WROOM-1-N16R8). Another board needs its own pins in `src/main.cpp`.
 

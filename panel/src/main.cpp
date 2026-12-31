@@ -4,7 +4,9 @@
 #include <ArduinoOTA.h>
 #include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
 #include <WiFi.h>
+#include <esp_netif_net_stack.h>
 #include <esp_wifi.h>
+#include <lwip/etharp.h>
 #include <lwip/priv/tcpip_priv.h>
 #include <lwip/tcpip.h>
 #include <lwip/udp.h>
@@ -145,15 +147,26 @@ static void draw_loop(void*) {
     }
 }
 
+// The board drops a client it hasn't heard from for the inactive time, and the Orin may have nothing to send.
+// An ARP question to the Orin's fixed address (join.sh) makes it answer.
+static void poke_orin() {
+    auto* net = static_cast<netif*>(esp_netif_get_netif_impl(WiFi.AP.netif()));
+    ip4_addr_t orin; IP4_ADDR(&orin, 192, 168, 4, 2);
+    LOCK_TCPIP_CORE();
+    if (net) etharp_request(net, &orin);
+    UNLOCK_TCPIP_CORE();
+}
+
 // Says when the Orin joins, and while it is missing right away and then every 30 seconds.
 static void voice_loop(void*) {
     voice.begin();
     bool was = false;
-    uint32_t next = millis() + 15000, missing_since = 0;  // after a start the Orin gets 15 s to join
+    uint32_t poked = 0, next = millis() + 15000, missing_since = 0;  // after a start the Orin gets 15 s to join
     for (;; delay(100)) {
         if (speak >= 0) { const bool v = speak; speak = -1; voice.say(v); }
         wifi_sta_list_t list{};
         esp_wifi_ap_get_sta_list(&list);
+        if (list.num && millis() - poked >= 5000) { poked = millis(); poke_orin(); }
         if (list.num) { missing_since = 0; if (!was) { was = true; voice.say(true); } continue; }
         const uint32_t now = millis();
         if (was) {  // a short drop is not worth a word
@@ -173,6 +186,7 @@ void setup() {
     HUB75_I2S_CFG cfg(64, 32, 2, pins);
     cfg.double_buff = true;
     cfg.i2sspeed = PANEL_CLOCK;
+    cfg.min_refresh_rate = 120;  // otherwise the library spends the faster clock on color depth and stays near 75 Hz
     cfg.clkphase = false;
     panel = new MatrixPanel_I2S_DMA(cfg);
     if (!panel->begin()) { Serial.println("Panel driver failed to start"); delay(2000); ESP.restart(); }
@@ -187,7 +201,7 @@ void setup() {
     WiFi.softAPConfig({192, 168, 4, 1}, {192, 168, 4, 1}, {255, 255, 255, 0});
     if (!WiFi.softAP("beautiful-spectrum", WIFI_PASSWORD, WIFI_CHANNEL, 0, 2)) { Serial.println("Wi-Fi failed to start"); delay(2000); ESP.restart(); }
     esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
-    esp_wifi_set_inactive_time(WIFI_IF_AP, 15);  // seconds until a vanished Orin counts as gone; 300 otherwise
+    esp_wifi_set_inactive_time(WIFI_IF_AP, 60);  // seconds until a vanished Orin counts as gone; 300 otherwise
     listen_on(FRAME_PORT, on_frame);
     listen_on(CONTROL_PORT, on_control);
 
