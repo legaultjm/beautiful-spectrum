@@ -30,7 +30,7 @@ Test patterns come from whichever program is sending. Only one program sends at 
 
 ## Panel board (UDP)
 
-The board hosts the Wi-Fi network `beautiful-spectrum` and is always `192.168.4.1`. It takes frames on port 5005, only at its own size, and fades to black after 1 s without them. On port 5006 it answers short text commands with JSON: `info`, `reset` (clears the counters), `pattern 0` to `pattern 5` (test patterns for a minute) and `frames`. The answer holds `version`, `width`, `height`, `formats` (list of pixel formats), `frames`, `partial` (shown with rows missing), `lost_percent`, `longest_gap_ms`, `refresh_hz`, `rssi`, `limited` (frames dimmed to stay under the current limit) and more. `panel/panel.py` does all of this.
+The board hosts the Wi-Fi network `beautiful-spectrum` and is always `192.168.4.1`. It takes frames on port 5005, only at its own size, and fades to black after 1 s without them. On port 5006 it answers short text commands with JSON: `info`, `reset` (clears the counters), `pattern 0` to `pattern 5` (test patterns for a minute), `say 1` or `say 0` (speaks the connected or missing message) and `frames`. The answer holds `version`, `width`, `height`, `formats` (list of pixel formats), `frames`, `partial` (shown with rows missing), `lost_percent`, `longest_gap_ms`, `refresh_hz`, `rssi`, `limited` (frames dimmed to stay under the current limit) and more. `panel/panel.py` does all of this.
 
 ## Settings
 

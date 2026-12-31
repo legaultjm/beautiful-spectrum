@@ -1,6 +1,6 @@
 # Third-party software, models and data
 
-Nothing below is stored in this repository. `install.sh` and `cpu-model/build.sh` download what is needed from its authors.
+Nothing below is stored in this repository, except the two short spoken clips. `install.sh` and `cpu-model/build.sh` download what is needed from its authors.
 
 | What | Used for | License |
 |---|---|---|
@@ -10,6 +10,8 @@ Nothing below is stored in this repository. `install.sh` and `cpu-model/build.sh
 | [PyTorch](https://pytorch.org) | Runs HTDemucs | BSD-3-Clause |
 | [ESP32-HUB75-MatrixPanel-DMA](https://github.com/mrcodetastic/ESP32-HUB75-MatrixPanel-DMA) | Drives the panels (`panel/`), downloaded by the build | MIT |
 | [Arduino core for ESP32](https://github.com/espressif/arduino-esp32), via [pioarduino](https://github.com/pioarduino/platform-espressif32) | Same | LGPL 2.1; the platform is Apache 2.0 |
+| [Piper](https://github.com/rhasspy/piper) voice "LibriTTS high" | Spoke the two clips in `panel/voice/` | Voice data [LibriTTS](http://www.openslr.org/60/), CC BY 4.0 |
+| [ES8311 driver](https://github.com/espressif/esp-bsp/tree/master/components/es8311) | Settings for the panel board's sound chip in `panel/src/voice.hpp` | Apache 2.0, Espressif |
 | [SCNet](https://github.com/starrytong/SCNet) | Comparison only (`research/scores/delayed.py`) | MIT |
 | [MUSDB18](https://sigsep.github.io/datasets/musdb.html) | Accuracy scores only | Noncommercial research use; not included |
 

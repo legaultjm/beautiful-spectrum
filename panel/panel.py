@@ -4,6 +4,7 @@
   python3 panel/panel.py info                 its counters
   python3 panel/panel.py reset                clears the counters
   python3 panel/panel.py pattern 5            0 red, 1 green, 2 blue, 3 dim white, 4 moving line, 5 layout; for a minute
+  python3 panel/panel.py say 1                speaks "connected" (0: "no connection")
   python3 panel/panel.py frames               back to frames
   python3 panel/panel.py test 1800 [fps]      sends moving bars and checks the link (stop the engine's --panel first)
 """
@@ -45,14 +46,14 @@ def test(seconds, fps):
         time.sleep(max(0, start + n / fps - time.monotonic()))
     time.sleep(.1); r = ask("info"); s.close()
     seen = r["frames"] + r["partial"]
-    ok = r["lost_percent"] < 1 and r["longest_gap_ms"] <= 100 and seen >= .99 * n
+    ok = r["lost_percent"] < 1 and r["longest_gap_ms"] <= 100 and seen >= .99 * n and r["shown"] >= .98 * n
     print(json.dumps(r))
-    print(f"{n} frames sent ({refused} packets refused here), {seen} arrived, {r['partial']} incomplete, {r['lost_percent']}% of rows lost, "
+    print(f"{n} frames sent ({refused} packets refused here), {seen} arrived, {r["shown"]} drawn, {r['partial']} incomplete, {r['lost_percent']}% of rows lost, "
           f"longest gap {r['longest_gap_ms']} ms: {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
 if __name__ == "__main__":
     a = sys.argv[1:]
     if a and a[0] == "test": sys.exit(test(float(a[1]) if len(a) > 1 else 60, float(a[2]) if len(a) > 2 else 60))
-    if not a or a[0] not in ("info", "reset", "pattern", "frames"): sys.exit(__doc__)
+    if not a or a[0] not in ("info", "reset", "pattern", "say", "frames"): sys.exit(__doc__)
     print(json.dumps(ask(" ".join(a)), indent=1))

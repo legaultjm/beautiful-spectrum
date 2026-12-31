@@ -15,11 +15,15 @@
 #define WIFI_CHANNEL 6
 #endif
 #ifndef PANEL_CLOCK
-#define PANEL_CLOCK HUB75_I2S_CFG::HZ_10M
+#define PANEL_CLOCK HUB75_I2S_CFG::HZ_20M  // a buffer swap takes up to two refreshes, so 10 MHz (75 Hz) only allows 38 frames a second
 #endif
 #ifndef MAX_MA
 #define MAX_MA 3000  // for both panels together; the board's own panel output is rated 4 A
 #endif
+#ifndef VOICE_VOLUME
+#define VOICE_VOLUME 70  // percent; 0 is silent
+#endif
+#include "voice.hpp"
 constexpr int W = 128, H = 32, FRAME_PORT = 5005, CONTROL_PORT = 5006;
 constexpr float FULL_WHITE_MA = 8000;  // a guess on the high side for two 64x32 panels; measure and correct
 
@@ -27,6 +31,8 @@ static MatrixPanel_I2S_DMA* panel;
 static Frames<W, H> frames;                 // touched only with `lock` held
 static uint8_t latest[W * H * 3], drawing[W * H * 3];
 static bool fresh;
+static Voice voice;
+static volatile int speak = -1;             // 1 or 0: say it now
 static volatile int pattern = -1;           // -1: show frames
 static volatile uint32_t pattern_until, draw_us, limited, shown;
 static SemaphoreHandle_t lock;
@@ -58,14 +64,15 @@ static size_t info(char* out, size_t size) {
     return size_t(snprintf(out, size,
         "{\"version\":1,\"width\":%d,\"height\":%d,\"formats\":[0],\"frames\":%lu,\"partial\":%lu,\"lost_percent\":%.3f,"
         "\"longest_gap_ms\":%lu,\"late\":%lu,\"bad\":%lu,\"shown\":%lu,\"limited\":%lu,\"draw_us\":%lu,\"refresh_hz\":%d,"
-        "\"rssi\":%d,\"joined\":%d,\"channel\":%d,\"free_heap\":%lu,\"uptime_s\":%lu,\"reset_reason\":%d}",
+        "\"rssi\":%d,\"joined\":%d,\"channel\":%d,\"free_heap\":%lu,\"voice\":%s,\"uptime_s\":%lu,\"reset_reason\":%d}",
         W, H, (unsigned long)s.frames, (unsigned long)s.partial, rows ? 100 * s.rows_lost / rows : 0.f,
         (unsigned long)s.longest_gap_ms, (unsigned long)s.late, (unsigned long)s.bad, (unsigned long)shown, (unsigned long)limited,
         (unsigned long)draw_us, panel ? panel->calculated_refresh_rate : 0, list.num ? list.sta[0].rssi : 0, list.num, WIFI_CHANNEL,
-        (unsigned long)ESP.getFreeHeap(), (unsigned long)(millis() / 1000), int(esp_reset_reason())));
+        (unsigned long)ESP.getFreeHeap(), voice.ok ? "true" : "false", (unsigned long)(millis() / 1000), int(esp_reset_reason())));
 }
 
-// "info", "reset" (clears the counters), "pattern N" (0-5 for a minute), "frames" (back to frames). Always answers with info.
+// "info", "reset" (clears the counters), "pattern N" (0-5 for a minute), "frames" (back to frames),
+// "say 1" / "say 0" (speaks connected / not connected). Always answers with info.
 static void on_control(void*, udp_pcb* pcb, pbuf* p, const ip_addr_t* from, u16_t port) {
     char text[24] = {};
     pbuf_copy_partial(p, text, min<size_t>(p->tot_len, sizeof text - 1), 0);
@@ -75,6 +82,7 @@ static void on_control(void*, udp_pcb* pcb, pbuf* p, const ip_addr_t* from, u16_
         shown = 0; limited = 0;
     } else if (!strncmp(text, "pattern ", 8)) { pattern_until = millis() + 60000; pattern = constrain(atoi(text + 8), 0, 5); }
     else if (!strncmp(text, "frames", 6)) pattern = -1;
+    else if (!strncmp(text, "say ", 4)) speak = text[4] == '1';
     else if (strncmp(text, "info", 4)) return;
     static char out[640];
     const size_t n = min(info(out, sizeof out), sizeof out - 1);
@@ -137,6 +145,26 @@ static void draw_loop(void*) {
     }
 }
 
+// Says when the Orin joins, and while it is missing right away and then every 30 seconds.
+static void voice_loop(void*) {
+    voice.begin();
+    bool was = false;
+    uint32_t next = millis() + 15000, missing_since = 0;  // after a start the Orin gets 15 s to join
+    for (;; delay(100)) {
+        if (speak >= 0) { const bool v = speak; speak = -1; voice.say(v); }
+        wifi_sta_list_t list{};
+        esp_wifi_ap_get_sta_list(&list);
+        if (list.num) { missing_since = 0; if (!was) { was = true; voice.say(true); } continue; }
+        const uint32_t now = millis();
+        if (was) {  // a short drop is not worth a word
+            if (!missing_since) missing_since = now | 1;
+            if (now - missing_since < 5000) continue;
+            was = false; next = now;
+        }
+        if (int32_t(now - next) >= 0) { next = now + 30000; voice.say(false); }
+    }
+}
+
 void setup() {
     Serial.begin(115200);
     lock = xSemaphoreCreateMutex();
@@ -159,9 +187,11 @@ void setup() {
     WiFi.softAPConfig({192, 168, 4, 1}, {192, 168, 4, 1}, {255, 255, 255, 0});
     if (!WiFi.softAP("beautiful-spectrum", WIFI_PASSWORD, WIFI_CHANNEL, 0, 2)) { Serial.println("Wi-Fi failed to start"); delay(2000); ESP.restart(); }
     esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
+    esp_wifi_set_inactive_time(WIFI_IF_AP, 15);  // seconds until a vanished Orin counts as gone; 300 otherwise
     listen_on(FRAME_PORT, on_frame);
     listen_on(CONTROL_PORT, on_control);
 
+    xTaskCreatePinnedToCore(voice_loop, "voice", 6144, nullptr, 2, nullptr, 0);
     ArduinoOTA.setMdnsEnabled(false).setPassword(WIFI_PASSWORD);
     ArduinoOTA.begin();
 }
