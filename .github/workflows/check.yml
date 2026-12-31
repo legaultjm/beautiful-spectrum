@@ -13,3 +13,4 @@ jobs:
       - run: python3 tests/rest.py
       - run: bash cpu-model/build.sh && python3 tests/run.py --cpu-model
       - run: python3 -I web/test_web.py
+      - run: g++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined tests/panel.cpp -o build/panel_test && build/panel_test

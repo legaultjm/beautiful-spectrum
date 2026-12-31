@@ -8,6 +8,8 @@ Nothing below is stored in this repository. `install.sh` and `cpu-model/build.sh
 | StemgenRT "Balanced" weights | Same. Downloaded by `cpu-model/build.sh` only | **CC BY-NC-SA 4.0: noncommercial use only**, credit Axel Delafosse / StemgenRT |
 | [Demucs](https://github.com/adefossez/demucs), HTDemucs and its 6-stem version | Stem separation | MIT |
 | [PyTorch](https://pytorch.org) | Runs HTDemucs | BSD-3-Clause |
+| [ESP32-HUB75-MatrixPanel-DMA](https://github.com/mrcodetastic/ESP32-HUB75-MatrixPanel-DMA) | Drives the panels (`panel/`), downloaded by the build | MIT |
+| [Arduino core for ESP32](https://github.com/espressif/arduino-esp32), via [pioarduino](https://github.com/pioarduino/platform-espressif32) | Same | LGPL 2.1; the platform is Apache 2.0 |
 | [SCNet](https://github.com/starrytong/SCNet) | Comparison only (`research/scores/delayed.py`) | MIT |
 | [MUSDB18](https://sigsep.github.io/datasets/musdb.html) | Accuracy scores only | Noncommercial research use; not included |
 

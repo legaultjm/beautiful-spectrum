@@ -22,7 +22,7 @@ A normal spectrum display shows how loud each pitch is. This one also shows **wh
 - **Plug in anything.** A USB line input, or a measurement microphone that hears the room. It switches by itself.
 - **Always fills the display.** The height follows the music, so quiet songs look as good as loud ones. A silent room goes dark, and the graphics chip rests.
 
-> **Status, December 31, 2026:** the microphone, separation, spectrum and drawing run live on the Orin, with four or six stems. Two things are still open. The line input is built and passes its tests, but hasn't met a real device yet. The LED panels and their ESP32 driver aren't built, so the picture shows on the admin page for now. The pictures here come from the real drawing code, playing made-up music.
+> **Status, December 31, 2026:** the microphone, separation, spectrum and drawing run live on the Orin, with four or six stems. Two things are still open. The line input is built and passes its tests, but hasn't met a real device yet. The firmware for the LED panels' ESP32 board is written (`panel/`) but hasn't run on the board yet, so the picture shows on the admin page for now. The pictures here come from the real drawing code, playing made-up music.
 
 ## How it works
 
@@ -131,7 +131,7 @@ The tests use a stand-in for the model. The real one needs an NVIDIA graphics ch
 
 - The line input with real hardware, fed by a mixer
 - A shorter delay: shorter passes and less waiting for following sound
-- The panels: ESP32-S3 firmware and its own Wi-Fi link
+- The panels: flash and test the [ESP32-S3 board](panel/README.md) and its own Wi-Fi link
 - Stem colors that don't turn brown where they overlap
 - Scores for guitar and piano
 

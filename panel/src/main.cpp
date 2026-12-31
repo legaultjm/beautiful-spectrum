@@ -1,0 +1,174 @@
+// Panel board firmware: hosts a private Wi-Fi network, takes finished frames over UDP and shows them on HUB75 panels.
+// Board: Seengreat RGB Matrix HUB75 S3 (ESP32-S3-WROOM-1-N16R8). Frame format: docs/frame_and_control.md.
+#include <Arduino.h>
+#include <ArduinoOTA.h>
+#include <ESP32-HUB75-MatrixPanel-I2S-DMA.h>
+#include <WiFi.h>
+#include <esp_wifi.h>
+#include <lwip/priv/tcpip_priv.h>
+#include <lwip/tcpip.h>
+#include <lwip/udp.h>
+#include "frames.hpp"
+#include "secret.h"  // written by flash.sh, never committed: WIFI_PASSWORD
+
+#ifndef WIFI_CHANNEL
+#define WIFI_CHANNEL 6
+#endif
+#ifndef PANEL_CLOCK
+#define PANEL_CLOCK HUB75_I2S_CFG::HZ_10M
+#endif
+#ifndef MAX_MA
+#define MAX_MA 3000  // for both panels together; the board's own panel output is rated 4 A
+#endif
+constexpr int W = 128, H = 32, FRAME_PORT = 5005, CONTROL_PORT = 5006;
+constexpr float FULL_WHITE_MA = 8000;  // a guess on the high side for two 64x32 panels; measure and correct
+
+static MatrixPanel_I2S_DMA* panel;
+static Frames<W, H> frames;                 // touched only with `lock` held
+static uint8_t latest[W * H * 3], drawing[W * H * 3];
+static bool fresh;
+static volatile int pattern = -1;           // -1: show frames
+static volatile uint32_t pattern_until, draw_us, limited, shown;
+static SemaphoreHandle_t lock;
+static TaskHandle_t draw_task;
+
+static void publish() { memcpy(latest, frames.pixels, sizeof latest); fresh = true; if (draw_task) xTaskNotifyGive(draw_task); }
+
+// Runs in the network task itself: the usual socket queue holds fewer datagrams than one frame has.
+static void on_frame(void*, udp_pcb*, pbuf* p, const ip_addr_t*, u16_t) {
+    static uint8_t buffer[1500];
+    const size_t n = p->tot_len;
+    if (n <= sizeof buffer) {
+        const uint8_t* d = p->len == n ? static_cast<const uint8_t*>(p->payload) : buffer;
+        if (d == buffer) pbuf_copy_partial(p, buffer, n, 0);
+        xSemaphoreTake(lock, portMAX_DELAY);
+        frames.add(d, n, millis(), publish);
+        xSemaphoreGive(lock);
+    }
+    pbuf_free(p);
+}
+
+static size_t info(char* out, size_t size) {
+    xSemaphoreTake(lock, portMAX_DELAY);
+    const Stats s = frames.stats;
+    xSemaphoreGive(lock);
+    wifi_sta_list_t list{};
+    esp_wifi_ap_get_sta_list(&list);
+    const float rows = float(s.rows_got) + float(s.rows_lost);
+    return size_t(snprintf(out, size,
+        "{\"version\":1,\"width\":%d,\"height\":%d,\"formats\":[0],\"frames\":%lu,\"partial\":%lu,\"lost_percent\":%.3f,"
+        "\"longest_gap_ms\":%lu,\"late\":%lu,\"bad\":%lu,\"shown\":%lu,\"limited\":%lu,\"draw_us\":%lu,\"refresh_hz\":%d,"
+        "\"rssi\":%d,\"joined\":%d,\"channel\":%d,\"free_heap\":%lu,\"uptime_s\":%lu,\"reset_reason\":%d}",
+        W, H, (unsigned long)s.frames, (unsigned long)s.partial, rows ? 100 * s.rows_lost / rows : 0.f,
+        (unsigned long)s.longest_gap_ms, (unsigned long)s.late, (unsigned long)s.bad, (unsigned long)shown, (unsigned long)limited,
+        (unsigned long)draw_us, panel ? panel->calculated_refresh_rate : 0, list.num ? list.sta[0].rssi : 0, list.num, WIFI_CHANNEL,
+        (unsigned long)ESP.getFreeHeap(), (unsigned long)(millis() / 1000), int(esp_reset_reason())));
+}
+
+// "info", "reset" (clears the counters), "pattern N" (0-5 for a minute), "frames" (back to frames). Always answers with info.
+static void on_control(void*, udp_pcb* pcb, pbuf* p, const ip_addr_t* from, u16_t port) {
+    char text[24] = {};
+    pbuf_copy_partial(p, text, min<size_t>(p->tot_len, sizeof text - 1), 0);
+    pbuf_free(p);
+    if (!strncmp(text, "reset", 5)) {
+        xSemaphoreTake(lock, portMAX_DELAY); frames.reset_stats(); xSemaphoreGive(lock);
+        shown = 0; limited = 0;
+    } else if (!strncmp(text, "pattern ", 8)) { pattern_until = millis() + 60000; pattern = constrain(atoi(text + 8), 0, 5); }
+    else if (!strncmp(text, "frames", 6)) pattern = -1;
+    else if (strncmp(text, "info", 4)) return;
+    static char out[640];
+    const size_t n = min(info(out, sizeof out), sizeof out - 1);
+    if (pbuf* reply = pbuf_alloc(PBUF_TRANSPORT, n, PBUF_RAM)) { pbuf_take(reply, out, n); udp_sendto(pcb, reply, from, port); pbuf_free(reply); }
+}
+
+static void listen_on(int port, udp_recv_fn f) {
+    LOCK_TCPIP_CORE();
+    udp_pcb* pcb = udp_new_ip_type(IPADDR_TYPE_V4);
+    if (pcb && udp_bind(pcb, IP4_ADDR_ANY, port) == ERR_OK) udp_recv(pcb, f, nullptr);
+    UNLOCK_TCPIP_CORE();
+}
+
+// 0 red, 1 green, 2 blue, 3 dim white, 4 a line moving down (row order), 5 layout: panel 1 red, panel 2 blue,
+// white dot at the top left, green line along the bottom.
+static void draw_pattern(int which, uint8_t* out) {
+    const int line = (millis() / 150) % H;
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x, out += 3) {
+        uint8_t r = 0, g = 0, b = 0;
+        if (which == 0) r = 60; else if (which == 1) g = 60; else if (which == 2) b = 60;
+        else if (which == 3) r = g = b = 25;
+        else if (which == 4) r = g = b = y == line ? 120 : 0;
+        else { if (x < W / 2) r = 25; else b = 25; if (y == H - 1) { r = b = 0; g = 100; } if (x < 4 && y < 4) r = g = b = 120; }
+        out[0] = r; out[1] = g; out[2] = b;
+    }
+}
+
+// Values are linear light: no brightness curve here (NO_CIE1931 in platformio.ini). `fade` is 0-256.
+static void draw(uint32_t fade) {
+    const uint32_t start = micros();
+    uint32_t sum = 0;
+    for (uint8_t v : drawing) sum += v;
+    const float ma = FULL_WHITE_MA * float(sum) / (W * H * 3 * 255.f) * fade / 256;
+    uint32_t scale = fade;
+    if (ma > MAX_MA) { scale = uint32_t(fade * (MAX_MA / ma)); limited = limited + 1; }
+    const uint8_t* p = drawing;
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x, p += 3)
+        panel->drawPixelRGB888(x, y, p[0] * scale >> 8, p[1] * scale >> 8, p[2] * scale >> 8);
+    draw_us = micros() - start;
+    panel->flipDMABuffer();
+    shown = shown + 1;
+}
+
+static void draw_loop(void*) {
+    uint32_t fade = 0;
+    for (;;) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2));
+        const uint32_t now = millis();
+        if (pattern >= 0 && int32_t(now - pattern_until) >= 0) pattern = -1;
+        bool have = false;
+        xSemaphoreTake(lock, portMAX_DELAY);
+        frames.timeout(now, publish);
+        const bool silent = frames.silent(now, 1000);
+        if (fresh && pattern < 0) { memcpy(drawing, latest, sizeof drawing); have = true; }
+        fresh = false;
+        xSemaphoreGive(lock);
+        if (pattern >= 0) { draw_pattern(pattern, drawing); draw(fade = 256); vTaskDelay(pdMS_TO_TICKS(30)); }
+        else if (have) draw(fade = 256);
+        else if (silent && fade) { fade = fade > 8 ? fade - 8 : 0; draw(fade); vTaskDelay(pdMS_TO_TICKS(15)); }  // half a second to black
+    }
+}
+
+void setup() {
+    Serial.begin(115200);
+    lock = xSemaphoreCreateMutex();
+
+    HUB75_I2S_CFG::i2s_pins pins{5, 4, 6, 15, 7, 17, 8, 18, 10, 9, 16, 11, 13, 12};  // R1 G1 B1 R2 G2 B2 A B C D E LAT OE CLK
+    HUB75_I2S_CFG cfg(64, 32, 2, pins);
+    cfg.double_buff = true;
+    cfg.i2sspeed = PANEL_CLOCK;
+    cfg.clkphase = false;
+    panel = new MatrixPanel_I2S_DMA(cfg);
+    if (!panel->begin()) { Serial.println("Panel driver failed to start"); delay(2000); ESP.restart(); }
+    panel->setBrightness8(255);  // frames carry the brightness; draw() limits the current
+    panel->clearScreen();
+    pattern = 5; pattern_until = millis() + 5000;
+    xTaskCreatePinnedToCore(draw_loop, "draw", 6144, nullptr, 5, &draw_task, 1);
+
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_AP);
+    WiFi.setSleep(false);
+    WiFi.softAPConfig({192, 168, 4, 1}, {192, 168, 4, 1}, {255, 255, 255, 0});
+    if (!WiFi.softAP("beautiful-spectrum", WIFI_PASSWORD, WIFI_CHANNEL, 0, 2)) { Serial.println("Wi-Fi failed to start"); delay(2000); ESP.restart(); }
+    esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
+    listen_on(FRAME_PORT, on_frame);
+    listen_on(CONTROL_PORT, on_control);
+
+    ArduinoOTA.setMdnsEnabled(false).setPassword(WIFI_PASSWORD);
+    ArduinoOTA.begin();
+}
+
+void loop() {
+    ArduinoOTA.handle();
+    static uint32_t last;
+    if (millis() - last >= 5000) { last = millis(); static char out[640]; info(out, sizeof out); Serial.println(out); }
+    delay(20);
+}

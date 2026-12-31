@@ -28,6 +28,10 @@ Then complete rows, left to right, 3 bytes per pixel. Row count = (length − 16
 
 Test patterns come from whichever program is sending. Only one program sends at a time: the web server sends its patterns only while the engine is stopped or `source` is `off`. The demo program sends only while `source` is `demo`, and the engine is silent then.
 
+## Panel board (UDP)
+
+The board hosts the Wi-Fi network `beautiful-spectrum` and is always `192.168.4.1`. It takes frames on port 5005, only at its own size, and fades to black after 1 s without them. On port 5006 it answers short text commands with JSON: `info`, `reset` (clears the counters), `pattern 0` to `pattern 5` (test patterns for a minute) and `frames`. The answer holds `version`, `width`, `height`, `formats` (list of pixel formats), `frames`, `partial` (shown with rows missing), `lost_percent`, `longest_gap_ms`, `refresh_hz`, `rssi`, `limited` (frames dimmed to stay under the current limit) and more. `panel/panel.py` does all of this.
+
 ## Settings
 
 `~/spectrum/config.json`, written by the web page to a temporary file and then renamed. The engine re-reads it within a second and ignores a file it cannot parse. Missing keys use the default.

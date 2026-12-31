@@ -10,3 +10,5 @@ __pycache__/
 /cpu-model/native/
 /cpu-model/generated/
 *.dat
+/panel/include/secret.h
+/panel/.pio/
