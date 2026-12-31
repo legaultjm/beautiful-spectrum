@@ -62,14 +62,16 @@ static size_t info(char* out, size_t size) {
     xSemaphoreGive(lock);
     wifi_sta_list_t list{};
     esp_wifi_ap_get_sta_list(&list);
+    wifi_bandwidth_t width = WIFI_BW_HT20;
+    esp_wifi_get_bandwidth(WIFI_IF_AP, &width);
     const float rows = float(s.rows_got) + float(s.rows_lost);
     return size_t(snprintf(out, size,
         "{\"version\":1,\"width\":%d,\"height\":%d,\"formats\":[0],\"frames\":%lu,\"partial\":%lu,\"lost_percent\":%.3f,"
         "\"longest_gap_ms\":%lu,\"late\":%lu,\"bad\":%lu,\"shown\":%lu,\"limited\":%lu,\"draw_us\":%lu,\"refresh_hz\":%d,"
-        "\"rssi\":%d,\"joined\":%d,\"channel\":%d,\"free_heap\":%lu,\"voice\":%s,\"uptime_s\":%lu,\"reset_reason\":%d}",
+        "\"rssi\":%d,\"joined\":%d,\"channel\":%d,\"mhz\":%d,\"free_heap\":%lu,\"voice\":%s,\"uptime_s\":%lu,\"reset_reason\":%d}",
         W, H, (unsigned long)s.frames, (unsigned long)s.partial, rows ? 100 * s.rows_lost / rows : 0.f,
         (unsigned long)s.longest_gap_ms, (unsigned long)s.late, (unsigned long)s.bad, (unsigned long)shown, (unsigned long)limited,
-        (unsigned long)draw_us, panel ? panel->calculated_refresh_rate : 0, list.num ? list.sta[0].rssi : 0, list.num, WIFI_CHANNEL,
+        (unsigned long)draw_us, panel ? panel->calculated_refresh_rate : 0, list.num ? list.sta[0].rssi : 0, list.num, WIFI_CHANNEL, width == WIFI_BW_HT40 ? 40 : 20,
         (unsigned long)ESP.getFreeHeap(), voice.ok ? "true" : "false", (unsigned long)(millis() / 1000), int(esp_reset_reason())));
 }
 
@@ -198,9 +200,10 @@ void setup() {
     WiFi.persistent(false);
     WiFi.mode(WIFI_AP);
     WiFi.setSleep(false);
+    // Before the network goes up: set afterwards, the link still ran 40 MHz wide and picked up the neighbors on channel 1
+    if (esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20) != ESP_OK) Serial.println("Could not set the narrow Wi-Fi channel");
     WiFi.softAPConfig({192, 168, 4, 1}, {192, 168, 4, 1}, {255, 255, 255, 0});
     if (!WiFi.softAP("beautiful-spectrum", WIFI_PASSWORD, WIFI_CHANNEL, 0, 2)) { Serial.println("Wi-Fi failed to start"); delay(2000); ESP.restart(); }
-    esp_wifi_set_bandwidth(WIFI_IF_AP, WIFI_BW_HT20);
     esp_wifi_set_inactive_time(WIFI_IF_AP, 60);  // seconds until a vanished Orin counts as gone; 300 otherwise
     listen_on(FRAME_PORT, on_frame);
     listen_on(CONTROL_PORT, on_control);
