@@ -66,10 +66,12 @@ After this there is no desktop: use the keyboard and monitor in text mode, or `s
 ## 4. Install the display
 
 ```bash
-bash install.sh                # live engine and demo
+bash install.sh
 ```
 
-It builds the programs, downloads the separation model (about 6 GB with its software), puts everything in `~/spectrum`, installs the admin page, starts the services and shows the page's address. You can run it again after an update.
+It builds the programs, downloads the separation model (about 6 GB with its software), puts everything in `~/spectrum`, installs the admin page, starts the services and shows the page's address. The last step prepares the model for the Orin's graphics chip and takes a few minutes. You can run the installer again after an update.
+
+After a start, the bars are gray for about 20 seconds while the model loads.
 
 Open that address, `http://YOUR-ORIN:8080`, on a computer or phone in the same network. **The page has no password**, so keep it inside your home network.
 
@@ -85,7 +87,7 @@ Open that address, `http://YOUR-ORIN:8080`, on a computer or phone in the same n
 2. Play something loud and run `cat /dev/shm/spectrum-status.json`. `source` should be `line`. Turn the level up or down until `peak_db` stays below -6.
 3. If it hums with nothing playing, two of your devices share a ground loop. A ground loop isolator between them helps.
 
-With `"source": "auto"` the line input wins while it has music, and the microphone takes over after 5 seconds of silence.
+With `"source": "auto"` ("Best available" on the admin page) the line input wins while it has music, and the microphone takes over after 5 seconds of silence.
 
 **No sound source yet?** Choose the source "Demo" on the admin page for made-up music, or save your own music as `~/spectrum/music.f32` and use `"file"`:
 
@@ -100,7 +102,8 @@ Change them on the admin page, or edit `~/spectrum/config.json` with `sudo`. The
 
 | Try | Setting |
 |---|---|
-| Guitar and piano as own stems | `"model": "accurate_6"` |
+| Guitar and piano as own stems | `"model": "accurate_6"`. The bars are gray for 10 to 20 seconds while it switches |
+| Low notes that show about 50 ms sooner, but blur together more | `"bass_width": 10` |
 | Another look | `"layout": "outline"`, `"flames"`, `"waterfall"`, … |
 | Cleaner colors, fewer mixed ones | `"stem_focus"` from 0 to 100 |
 
@@ -111,6 +114,8 @@ Change them on the admin page, or edit `~/spectrum/config.json` with `sudo`. The
 | No status file | `journalctl -u spectrum-engine -n 30` |
 | `source` is `none` | `arecord -l` should list the microphone or line input. Try another USB port and cable |
 | `late_blocks` grows | `sudo nvpmodel -q` should say MAXN SUPER, and nothing else should use the graphics chip |
+| The line input is ignored | The source must be "Best available" or "Line in only", not "Microphone only" |
+| The picture feels late | About 0.2 s is normal. **Measure delay** on the admin page times it: hold a phone near the microphone, with no music playing |
 | Bars stay gray, `model` is `loading` or `failed` | `journalctl -u spectrum-big -n 30` |
 
 To remove it: `sudo systemctl disable --now spectrum-engine spectrum-demo spectrum-big spectrum-web`, then delete those four files in `/etc/systemd/system/`, `/etc/sudoers.d/spectrum-web`, `/opt/spectrum-web`, `/var/lib/spectrum-web` and `~/spectrum`.

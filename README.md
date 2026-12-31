@@ -8,7 +8,7 @@ Drums, bass, vocals and everything else are pulled apart as the music plays,<br>
 
 <img src="docs/images/hero.gif" width="896" alt="Animated 128 by 32 LED spectrum with drums in amber, bass in blue, vocals in pink and other instruments in green">
 
-[How it works](#how-it-works) · [Looks](#looks) · [Admin page](#admin-page) · [How well it works](#how-well-it-works) · [Build one](#build-one) · [Try it on a PC](#try-it-on-a-pc)
+[How it works](#how-it-works) · [Looks](#looks) · [Admin page](#admin-page) · [How well it works](#how-well-it-works) · [How fast it is](#how-fast-it-is) · [Build one](#build-one) · [Try it on a PC](#try-it-on-a-pc)
 
 </div>
 
@@ -22,7 +22,7 @@ A normal spectrum display shows how loud each pitch is. This one also shows **wh
 - **Plug in anything.** A USB line input, or a measurement microphone that hears the room. It switches by itself.
 - **Always fills the display.** The height follows the music, so quiet songs look as good as loud ones. A silent room goes dark, and the graphics chip rests.
 
-> **Status, December 2026:** sound in, separation, spectrum and drawing run live on the Orin. The LED panels and their ESP32 driver aren't built yet, so the picture shows on the admin page for now. The pictures here come from the real drawing code, playing made-up music.
+> **Status, December 31, 2026:** the microphone, separation, spectrum and drawing run live on the Orin, with four or six stems. Two things are still open. The line input is built and passes its tests, but hasn't met a real device yet. The LED panels and their ESP32 driver aren't built, so the picture shows on the admin page for now. The pictures here come from the real drawing code, playing made-up music.
 
 ## How it works
 
@@ -46,13 +46,13 @@ flowchart LR
 
 <img src="docs/images/looks.png" alt="Twelve looks: layers, outline, mirror, split, ridges, flames, sparks, blended, stacked, retro, waterfall and lanes">
 
-Drums are amber, bass is blue, vocals are pink and the rest is green. All colors can be changed.
+By default, drums are amber, bass is blue, vocals are pink and the rest is green. With six stems, guitar is cyan and piano is purple. All colors can be changed. A thirteenth look, sections, gives each stem its own part of the display.
 
 ## Admin page
 
 <img src="docs/images/admin-page.png" width="820" alt="Admin page with a live preview of the display, settings for source, look and separation, and the Orin's readings">
 
-A small web server on the Orin shows the display live at 60 frames a second, on a computer or a phone. It changes the look, colors, source and model, shows temperature and load, and restarts the engine. It uses only Python's standard library.
+A small web server on the Orin shows the display live at 60 frames a second, on a computer or a phone. It changes the look, colors, source and model, shows temperature and load, and restarts the engine. **Measure delay** plays short tones on your phone and times them until they show up in the picture. The page uses only Python's standard library.
 
 > [!WARNING]
 > The page has no password. Anyone on your network can change settings or shut down the Orin. Use it on a home network only, and never open it to the internet.
@@ -71,11 +71,28 @@ How often a band gets the color of the instrument that is really loudest there, 
 
 A direct stereo feed always beats a microphone: one microphone in a room hears echo, and can't tell left from right.
 
-**Speed on the Orin:** one pass over 2 seconds of sound takes about 0.05 s, and the display holds 60 frames a second at about 60 °C.
+## How fast it is
+
+Measured on a Jetson Orin Nano 8 GB in its fastest mode, MAXN SUPER:
+
+| From the microphone to a finished frame | Time |
+|---|---|
+| Capture | about 2 ms |
+| Following sound the model waits for, because it separates better with it | 49 ms |
+| Two passes of the model: the one already running, then its own | about 110 ms |
+| Safety margins | about 24 ms |
+| Next frame, drawing, and the bars rising | about 30 ms |
+| **Measured in one go, up to the web page's data** | **about 0.22 s** |
+
+The browser and screen come on top. Low notes rise more slowly, by up to 0.1 s, because their bands are narrow. The panels will get their frames straight from the engine, so their delay replaces the browser's.
+
+- **One pass** works through 2 seconds of sound in about 53 ms, with four or six stems. `torch.compile` halved that from 104 ms, with the same colors in 99.95% of cases.
+- **The graphics chip is the limit,** at 83 to 98% load. Memory isn't: about half of the 8 GB is free, and memory speed is 35% used.
+- **60 frames a second,** at about 61 °C and 17 W. In a silent room the model rests, and the whole Orin drops to about 6 W.
 
 ## Build one
 
-**[The build guide](docs/build.md)** goes from an Orin in its box to a running display: parts, firmware, JetPack, sound and settings. Once the Orin is prepared, it comes down to:
+**[The build guide](docs/build.md)** goes from an Orin in its box to a running display: parts, firmware, JetPack, sound and settings. Once the Orin is prepared, it comes down to the lines below. The parts have run on one Orin, but this installer hasn't been run from start to finish on a blank one yet, so please [report](https://github.com/legaultjm/beautiful-spectrum/issues) what goes wrong.
 
 ```bash
 git clone https://github.com/legaultjm/beautiful-spectrum
@@ -90,8 +107,11 @@ The engine also runs on an x86 Linux PC with g++ 13 or newer. This builds it and
 ```bash
 sudo apt install -y g++ git python3-numpy
 bash build.sh
-python3 tests/run.py
+python3 tests/run.py      # sound inputs, and the link to the model
+python3 tests/rest.py     # resting in silence, and waking up
 ```
+
+The tests use a stand-in for the model. The real one needs an NVIDIA graphics chip.
 
 ## What's where
 
@@ -102,14 +122,16 @@ python3 tests/run.py
 | [`web/`](web) | The admin page: one server file and one page |
 | [`cpu-model/`](cpu-model) | Optional: a faster but less accurate model that runs on the processor |
 | [`setup/`](setup) | Prepares a new Orin. [`claude_access.sh`](setup/claude_access.sh) is optional: it lets Claude run the Orin, with full administrator rights |
-| [`tests/`](tests) | The one-minute self-test |
+| [`tests/`](tests) | Two self-tests of a minute or less. GitHub runs them, and the admin page's own tests, on every change |
 | [`research/`](research) | How the accuracy numbers were made, and an untrained model of our own |
 | [`docs/`](docs) | [Build guide](docs/build.md), [frames, settings and status](docs/frame_and_control.md), [design notes](docs/design.md) |
 
 ## Still to come
 
+- The line input with real hardware, fed by a mixer
+- A shorter delay: shorter passes, less waiting for following sound, or bars that move at once while the colors follow
 - The panels: ESP32-S3 firmware and its own Wi-Fi link
-- The delay, now 0.2 s, could still shrink a little
+- Stem colors that don't turn brown where they overlap
 - Scores for guitar and piano
 
 ## Credits and license

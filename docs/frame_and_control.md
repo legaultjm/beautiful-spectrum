@@ -35,7 +35,7 @@ Test patterns come from whichever program is sending. Only one program sends at 
 | Key | Values | Default |
 |---|---|---|
 | `source` | `auto`, `line` (USB line input), `mic`, `file`, `demo`, `off` | `auto` |
-| `layout` | `layers`, `mirror`, `ridges`, `flames`, `blended`, `sections` | `layers` |
+| `layout` | `layers`, `outline`, `mirror`, `split`, `ridges`, `flames`, `sparks`, `blended`, `stacked`, `retro`, `waterfall`, `lanes`, `sections` | `layers` |
 | `band_width` | 1 or 2, pixels per band | 1 |
 | `bass_width` | 2 to 10, in Hz. Lower separates the lowest notes better but reacts more slowly | 5 |
 | `model` | `accurate` (HTDemucs on the graphics chip, whole display about 0.2 s late) or `accurate_6` (the same with guitar and piano as own stems). Anything else counts as `accurate` | `accurate` |
@@ -43,11 +43,11 @@ Test patterns come from whichever program is sending. Only one program sends at 
 | `scale_seconds` | 2 to 60, how slowly that fit follows | 10 |
 | `stem_focus` | 0 to 100, how strongly weak stems give way to the strongest in each band | 50 |
 | `brightness` | 0.0 to 1.0 | 0.4 |
-| `colors` | `{"vocals":"#FF2D95","drums":"#FFB000","bass":"#2060FF","other":"#20E070"}` | as shown |
+| `colors` | `{"vocals":"#FF2D95","drums":"#FFB000","bass":"#2060FF","other":"#20E070"}`, and with six stems also `"guitar":"#00E0FF"`, `"piano":"#A040FF"` | as shown |
 
 ## Status
 
-The engine writes `/dev/shm/spectrum-status.json` once a second, by rename: `time` (Unix seconds), `source` (what is really playing: `line`, `mic`, `file`, `none` when nothing is available, or `off`), `fps`, `late_blocks` (sound blocks the model missed), `level_db`, `scale_db` (level at the top of the bars), `peak_db` (loudest input sample in that second; 0 is clipping, keep line input peaks below -6), `model` (the one really running; `loading` until it answers; `failed` after 30 s of sound without an answer, while it keeps trying). The bars are gray meanwhile, `delay_ms` (sound to picture), `pass_ms`, `resting` (true while the model waits in a silent room, about 15 s after the music stops; it wakes by itself), `stems` (list of stem names). It writes nothing while `source` is `demo`. `auto` uses a line input while it has music (it lets go after 5 s of silence), then the microphone, then the test songs. `line` never falls back: the display goes dark when nothing plays, and the source reads `none` if no line input is plugged in. `file` always plays the test songs. Treat it as stopped if `time` is over 3 s old.
+The engine writes `/dev/shm/spectrum-status.json` once a second, by rename: `time` (Unix seconds), `source` (what is really playing: `line`, `mic`, `file`, `none` when nothing is available, or `off`), `fps`, `late_blocks` (sound blocks the model missed), `level_db`, `scale_db` (level at the top of the bars), `peak_db` (loudest input sample in that second; 0 is clipping, keep line input peaks below -6), `model` (the one really running; `loading` until it answers; `failed` after 30 s of sound without an answer, while it keeps trying; the bars are gray meanwhile), `delay_ms` (sound to picture), `pass_ms`, `resting` (true while the model waits in a silent room, about 15 s after the music stops; it wakes by itself), `stems` (list of stem names). It writes nothing while `source` is `demo`. `auto` uses a line input while it has music (it lets go after 5 s of silence), then the microphone, then the test songs. `line` never falls back: the display goes dark when nothing plays, and the source reads `none` if no line input is plugged in. `file` always plays the test songs. Treat it as stopped if `time` is over 3 s old.
 
 ## Sharing the Orin
 
