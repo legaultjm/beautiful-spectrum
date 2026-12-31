@@ -22,7 +22,7 @@ input[type=color]{width:64px;height:36px;padding:2px;background:#262b33;border:1
 <div class="cols">
 <section><h2>Display</h2><form id="form">
 <label class="wide">Source <select name="source" aria-describedby="sourcenote"></select><small id="sourcenote">Line in, microphone, then test songs.</small></label><label>Look <select name="layout"></select></label>
-<label class="wide">Separation <select name="model" aria-describedby="modelnote"></select><small id="modelnote">About 0.3 seconds behind the sound. Has no effect on the demo.</small></label>
+<label class="wide">Separation <select name="model" aria-describedby="modelnote"></select><small id="modelnote">A fraction of a second behind the sound. Has no effect on the demo.</small></label>
 <label id="fillrow">Fill strength <input name="fill" type="range" min="0" max="1" step="0.01"></label>
 <label>White line <span><input type="checkbox" role="switch" name="total_line" aria-label="White line, all stems"> all stems</span></label>
 <div id="linerow" role="group" aria-label="White line mode"><button type="button" data-line="live">Live</button><button type="button" data-line="max">Max</button><button type="button" data-line="slow">Slow</button><button type="button" id="reset">Reset max</button></div>
@@ -89,6 +89,7 @@ async function watch(){for(;;){try{const r=await fetch('/api/frames');if(!r.ok)t
 
 const SOURCES={auto:'Best available',mic:'Microphone only',file:'Test songs',demo:'Demo',off:'Off',line:'Line in only'},PLAYING={line:'Line in',mic:'Microphone',file:'Test songs',demo:'Demo',off:'Nothing, source is off'};
 const MODELS={accurate:'Four stems',accurate_6:'Six stems, with guitar and piano'};
+const behind=ms=>(ms==null?'A fraction of a second':ms<50?'Less than 0.1 seconds':'About '+(ms/1000).toFixed(1)+' seconds')+' behind the sound. Has no effect on the demo.';
 const running=e=>({loading:'Loading the separation model… The bars are gray until then.',resting:'Resting, no sound',failed:"Separation couldn't start on the graphics chip"})[e.model_state]||MODELS[e.model]||e.model;
 const put=(el,rows)=>el.replaceChildren(...rows.map(([k,v,bad])=>{const d=document.createElement('div'),t=document.createElement('dt'),b=document.createElement('dd');t.textContent=k;b.textContent=v;if(bad)b.className='bad';d.append(t,b);return d}));
 const val=(v,u,p=0)=>v==null?'unknown':v.toFixed(p)+u;
@@ -96,8 +97,8 @@ const nothing=()=>'Nothing: '+({line:'no line input plugged in',mic:'microphone 
 let loudUntil=-1;
 // Stays red for 3 seconds, so a short peak can be read.
 function peak(e){if(e.source!=='line'||e.peak_db==null)return loudUntil=-1,'unknown';if(e.peak_db>=-1)loudUntil=performance.now()+3000;return val(e.peak_db,' dB',1)+(performance.now()<loudUntil?'. Too loud, turn it down':'')}
-async function poll(){try{const r=await fetch('/api/status');if(!r.ok)throw 0;const{machine:m,engine:e}=await r.json(),min=m.uptime_s/60|0;$('net').textContent='Connected to '+m.host;
- zoneCount=e&&e.stems||4;if(!!e!==engineOn){engineOn=!!e;shown=''}
+async function poll(){try{const r=await fetch('/api/status');if(!r.ok)throw 0;const{machine:m,engine:e,last_delay_ms:late}=await r.json(),min=m.uptime_s/60|0;$('net').textContent='Connected to '+m.host;
+ if($('modelnote').textContent!==behind(late))$('modelnote').textContent=behind(late);zoneCount=e&&e.stems||4;if(!!e!==engineOn){engineOn=!!e;shown=''}
  put($('engine'),e?[['State','running'],['Playing',e.source==='none'?nothing():PLAYING[e.source]||e.source||'unknown',e.source==='none'],['Separation running',e.model_state?running(e):'unknown',e.model_state==='failed'],['Delay',e.model_state==='ok'&&e.delay_ms!=null?val(e.delay_ms,' ms'):'unknown'],['Frame rate',val(e.fps,' fps')],['Missed blocks',val(e.late_blocks,'')],['Input level',/^(line|mic|file)$/.test(e.source)?val(e.level_db,' dB'):'unknown'],['Input peak',peak(e),performance.now()<loudUntil]].filter(r=>r[1]!=='unknown'):[['State','stopped']]);
  put($('stats'),[['Temperature',val(m.temp_c,' °C'),m.temp_c>85],['Fan',val(m.fan_rpm,' rpm')],['GPU load',val(m.gpu_load_pct,'%')],['GPU clock',val(m.gpu_mhz,' MHz')],['CPU load',m.load.toFixed(2)+' of '+m.cores],['CPU clock',val(m.cpu_mhz,' MHz')],['Memory',(m.mem_used_mb/1024).toFixed(1)+' of '+(m.mem_total_mb/1024).toFixed(1)+' GB'],['Disk free',m.disk_free_gb+' GB',m.disk_free_gb<5],['Power mode',m.power_mode],['Running for',(min/60|0)+' h '+min%60+' min']]);
  put($('units'),Object.entries(m.units).map(([k,v])=>[k,k==='nvpmodel'&&v==='inactive'?'done':v,v==='failed']))}catch{$('net').textContent='Not connected, retrying…'}setTimeout(poll,1000)}

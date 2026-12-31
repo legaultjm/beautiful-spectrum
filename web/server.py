@@ -283,9 +283,12 @@ def engine():
     state = model_state(now)
     if state:
         now["model_state"] = state
+    if state == "ok" and "delay_ms" in now:
+        last["delay_ms"] = now["delay_ms"]
     return now
 
 
+last = {}  # delay_ms while the separation last ran
 waiting = {}  # the chosen separation that is not running yet: since when
 
 
@@ -364,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             return self.send(200, HTML, "text/html; charset=utf-8")
         if path == "/api/status":
-            return self.send(200, {"machine": cached(2, "machine", machine), "engine": engine()})
+            return self.send(200, {"machine": cached(2, "machine", machine), "engine": engine(), "last_delay_ms": last.get("delay_ms")})
         if path == "/api/settings":
             with config_lock:
                 now = settings(load_raw())

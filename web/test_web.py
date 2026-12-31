@@ -197,6 +197,22 @@ time.sleep(3.2)
 got = [state(source="none"), state(source="off"), state(source="demo"), state(source="none", model="failed"), state(source="none", model="accurate_6"), state()]
 check("no verdict without sound, and the wait starts again", got == [None] * 5 + ["loading"], got)
 
+# The last known delay
+def known(**f):
+    engine_says(model="accurate", **f)
+    return json.loads(ask("GET", "/api/status")[1])["last_delay_ms"]
+
+
+server.terminate(); server.wait(5)
+server = start("3")
+setting(model="accurate")
+got = [known(resting=True, delay_ms=12), known(), known(delay_ms=293), known(), known(resting=True, delay_ms=12), known(source="none", delay_ms=12), known(delay_ms=151.6)]
+engine_says(model="loading", delay_ms=12); engine_says(model="failed", delay_ms=12)
+got.append(json.loads(ask("GET", "/api/status")[1])["last_delay_ms"])
+Path(CONFIG + ".status").unlink()
+got.append(json.loads(ask("GET", "/api/status")[1])["last_delay_ms"])
+check("the last delay is kept while the separation isn't running", got == [None, None, 293, 293, 293, 293, 151.6, 151.6, 151.6], got)
+
 # Frames
 v = Viewer()
 time.sleep(0.2)
