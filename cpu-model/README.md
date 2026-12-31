@@ -4,7 +4,7 @@ The display separates stems on the graphics chip. This is the earlier model, [St
 
 | | Graphics chip (default) | Processor |
 |---|---|---|
-| Picture is late by | about 0.3 s | about 15 ms |
+| Picture is late by | about 0.2 s | about 15 ms |
 | Right colors, clean stereo / simulated room | 86% / 77% | 72% / 65% |
 | Stems | 4, or 6 with guitar and piano | 4 |
 | Uses | the Orin's graphics chip | three processor cores |

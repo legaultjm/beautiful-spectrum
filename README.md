@@ -18,7 +18,7 @@ A normal spectrum display shows how loud each pitch is. This one also shows **wh
 
 - **One band per pixel.** 128 bands on a logarithmic scale, from 20 Hz to 20 kHz.
 - **See-through stems.** Where drums, bass, vocals and other overlap, you see all of them.
-- **Separation on the graphics chip.** HTDemucs runs live there, with four stems, or six with guitar and piano. The picture is about 0.3 s behind the sound.
+- **Separation on the graphics chip.** HTDemucs runs live there, with four stems, or six with guitar and piano. The picture is about 0.2 s behind the sound.
 - **Plug in anything.** A USB line input, or a measurement microphone that hears the room. It switches by itself.
 - **Always fills the display.** The height follows the music, so quiet songs look as good as loud ones. A silent room goes dark, and the graphics chip rests.
 
@@ -63,15 +63,15 @@ How often a band gets the color of the instrument that is really loudest there, 
 
 | Model | Picture is late by | Clean stereo | Simulated room and microphone |
 |---|---|---|---|
-| **`accurate`: HTDemucs** | about 0.3 s | **86%** | **77%** |
-| `accurate_6`: adds guitar and piano | about 0.3 s | 84% ¹ | 74% ¹ |
+| **`accurate`: HTDemucs** | about 0.2 s | **86%** | **77%** |
+| `accurate_6`: adds guitar and piano | about 0.2 s | 84% ¹ | 74% ¹ |
 | Optional: [StemgenRT on the processor](cpu-model) | about 15 ms | 72% | 65% |
 
 ¹ Counts guitar and piano as "other". How well it tells them apart hasn't been measured.
 
 A direct stereo feed always beats a microphone: one microphone in a room hears echo, and can't tell left from right.
 
-**Speed on the Orin:** one pass over 2 seconds of sound takes about 0.11 s, and the display holds 60 frames a second at about 65 °C.
+**Speed on the Orin:** one pass over 2 seconds of sound takes about 0.05 s, and the display holds 60 frames a second at about 60 °C.
 
 ## Build one
 
@@ -109,7 +109,7 @@ python3 tests/run.py
 ## Still to come
 
 - The panels: ESP32-S3 firmware and its own Wi-Fi link
-- A shorter delay
+- The delay, now 0.2 s, could still shrink a little
 - Scores for guitar and piano
 
 ## Credits and license

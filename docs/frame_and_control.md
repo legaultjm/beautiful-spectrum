@@ -38,7 +38,7 @@ Test patterns come from whichever program is sending. Only one program sends at 
 | `layout` | `layers`, `mirror`, `ridges`, `flames`, `blended`, `sections` | `layers` |
 | `band_width` | 1 or 2, pixels per band | 1 |
 | `bass_width` | 2 to 10, in Hz. Lower separates the lowest notes better but reacts more slowly | 5 |
-| `model` | `accurate` (HTDemucs on the graphics chip, whole display about 0.3 s late) or `accurate_6` (the same with guitar and piano as own stems). Anything else counts as `accurate` | `accurate` |
+| `model` | `accurate` (HTDemucs on the graphics chip, whole display about 0.2 s late) or `accurate_6` (the same with guitar and piano as own stems). Anything else counts as `accurate` | `accurate` |
 | `auto_scale` | true or false: fit the height to the music's recent loudness | true |
 | `scale_seconds` | 2 to 60, how slowly that fit follows | 10 |
 | `stem_focus` | 0 to 100, how strongly weak stems give way to the strongest in each band | 50 |
