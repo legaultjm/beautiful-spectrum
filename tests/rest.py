@@ -12,7 +12,7 @@ PORT = 5033
 
 def main():
     py, player, fails = sys.executable, Path(run.__file__).resolve(), []
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as d:  # in memory like on the Orin: a slow disk would stall the engine
         d = Path(d); cfg, status, big = d / "config.json", d / "status.json", d / "big"
         cfg.write_text(json.dumps({"source": "mic", "brightness": 1.0}))
         x = d / "mic"; run.recording(x, True, .05, 0, 6, 32)

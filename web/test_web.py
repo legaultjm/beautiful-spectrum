@@ -2,7 +2,7 @@
 """Tests the admin page on a private copy of the server, so the real page, its settings and its viewers are left alone.
 Run on the Orin: flock ~/spectrum/orin.lock python3 test_web.py
 It never presses the engine, restart or shutdown buttons."""
-import atexit, http.client, json, os, random, socket, struct, subprocess, sys, tempfile, time
+import atexit, http.client, json, os, random, shutil, socket, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 PORT, FEED = 8181, 5105
@@ -15,7 +15,7 @@ ME = f"{IP}:{PORT}"
 bad = 0
 
 
-def start(wait="120"):
+def start(wait="60"):
     p = subprocess.Popen([sys.executable, "-I", str(Path(__file__).with_name("server.py"))],
                          env={**os.environ, "SPECTRUM_WEB_PORT": str(PORT), "SPECTRUM_FEED_PORT": str(FEED), "SPECTRUM_CONFIG": CONFIG, "SPECTRUM_MODEL_WAIT": wait, "SPECTRUM_STATUS": CONFIG + ".status"})
     atexit.register(p.kill)  # also when a test crashes
@@ -102,9 +102,17 @@ check("unknown action refused", all(ask("POST", "/api/action/" + a)[0] == 404 fo
 check("GET cannot trigger an action", ask("GET", "/api/action/reboot")[0] == 404)
 check("oversized body refused", ask("POST", "/api/settings", "x" * 5000)[0] == 413)
 
+# The sudo rule and the buttons must name exactly the same commands
+sys.path.insert(0, str(Path(__file__).parent))
+sys.dont_write_bytecode = True
+import server as page  # noqa: E402
+rule = Path(__file__).with_name("sudoers").read_text().splitlines()[-1]
+check("sudoers allows exactly the page's commands", rule.startswith("spectrumweb ALL=(root) NOPASSWD: ") and "*" not in rule
+      and sorted(rule.split("NOPASSWD: ")[1].split(", ")) == sorted(" ".join(c[2:]) for c in page.ACTIONS.values() if c), rule)
+
 # Settings
 before = json.loads(Path(CONFIG).read_text())
-wrong = [dict(model="fast"), dict(model=None), dict(model=["instant"]), dict(model=1), dict(colors={"guitar": "blue"}), dict(source="usb"), dict(source=[1]), dict(layout="x"), dict(layout={}), dict(band_width=3), dict(band_width=True), dict(band_width="1"),
+wrong = [dict(model="fast"), dict(model="instant"), dict(model="loading"), dict(model="failed"), dict(model=None), dict(model=["instant"]), dict(model=1), dict(colors={"guitar": "blue"}), dict(source="usb"), dict(source=[1]), dict(layout="x"), dict(layout={}), dict(band_width=3), dict(band_width=True), dict(band_width="1"),
          dict(brightness=1.1), dict(fill=1.1), dict(auto_scale=1), dict(auto_scale="on"), dict(scale_seconds=1), dict(stem_focus=-1), dict(stem_focus=101), dict(stem_focus=0.5), dict(stem_focus=True), dict(scale_seconds=61), dict(scale_seconds=10.5), dict(scale_seconds=True), dict(fill="x"), dict(total_line=1), dict(total_line="on"), dict(total_line_mode="fast"), dict(total_line_reset=-1), dict(total_line_reset=1.5), dict(total_line_reset=True), dict(bass_width=1.9), dict(bass_width=11), dict(bass_width="5"), dict(brightness=-0.1), dict(brightness="1"), dict(brightness=True), dict(colors={"vocals": "red"}),
          dict(colors={"vocals": "#FF2D95;"}), dict(colors={"x": "#000000"}), dict(colors=[]), dict(unknown=1), dict(brightness=0.9, layout="x")]
 check("invalid settings refused", all(setting(**w) == 400 for w in wrong))
@@ -130,11 +138,17 @@ def on_disk():
 four = {"vocals": "#010203", "drums": "#040506", "bass": "#070809", "other": "#0A0B0C"}
 Path(CONFIG).write_text(json.dumps({"source": "mic", "colors": four}))
 got = json.loads(ask("GET", "/api/settings")[1])
-check("settings without the new keys still work", got["settings"]["model"] == "instant" and got["models"] == ["instant", "accurate", "accurate_6"]
+check("settings without the new keys still work", got["settings"]["model"] == "accurate" and got["models"] == ["accurate", "accurate_6"]
       and got["settings"]["colors"] == {**four, "guitar": "#00E0FF", "piano": "#A040FF"})
-check("instant and accurate save no extra colors", all(setting(model=m) == 200 and on_disk()["model"] == m and on_disk()["colors"] == four for m in ("accurate", "instant")))
+Path(CONFIG).write_text(json.dumps({"source": "mic", "layout": "outline", "stem_focus": 70, "model": "instant", "colors": four}))
+got = json.loads(ask("GET", "/api/settings")[1])["settings"]
+check("a saved instant is read as accurate, the rest stays", [got[k] for k in ("model", "source", "layout", "stem_focus")] == ["accurate", "mic", "outline", 70]
+      and got["colors"] == {**four, "guitar": "#00E0FF", "piano": "#A040FF"})
+check("the next save replaces instant on disk, the rest stays", setting(brightness=0.3) == 200
+      and [on_disk()[k] for k in ("model", "source", "layout", "stem_focus", "colors")] == ["accurate", "mic", "outline", 70, four])
+check("accurate saves no extra colors", setting(model="accurate") == 200 and on_disk()["model"] == "accurate" and on_disk()["colors"] == four)
 check("accurate_6 saves the two default colors, others stay", setting(model="accurate_6") == 200 and on_disk()["colors"] == {**four, "guitar": "#00E0FF", "piano": "#A040FF"})
-check("own extra color is kept", setting(colors={"guitar": "#111111"}) == 200 and setting(model="instant") == 200 and setting(model="accurate_6") == 200
+check("own extra color is kept", setting(colors={"guitar": "#111111"}) == 200 and setting(model="accurate") == 200 and setting(model="accurate_6") == 200
       and on_disk()["colors"] == {**four, "guitar": "#111111", "piano": "#A040FF"})
 Path(CONFIG).write_text(json.dumps({"colors": {**four, "guitar": "bad", "strings": "#222222"}}))
 check("a bad or unknown color leaves the others alone", setting(model="accurate_6") == 200 and on_disk()["colors"] == {**four, "guitar": "#00E0FF", "piano": "#A040FF", "strings": "#222222"})
@@ -145,26 +159,43 @@ def engine_says(**fields):
     return json.loads(ask("GET", "/api/status")[1])["engine"]
 
 
-check("input peak is passed on", engine_says(peak_db=-0.4) == {"source": "line", "fps": 60.0, "level_db": -20.5, "peak_db": -0.4})
+check("input peak is passed on", engine_says(peak_db=-0.4) == {"source": "line", "fps": 60.0, "level_db": -20.5, "peak_db": -0.4, "resting": False})
 check("missing or broken input peak is left out", all("peak_db" not in engine_says(**v) for v in ({}, {"peak_db": "x"}, {"peak_db": None}, {"peak_db": float("nan")}, {"peak_db": True})))
 
 new = dict(model="accurate_6", delay_ms=288, pass_ms=76, filled_blocks=3)
 got = engine_says(**new, stems=list("abcdef"))
 check("separation, delay and diagnostics are passed on", all(got[k] == v for k, v in new.items()) and got["stems"] == 6 and got["model_state"] == "ok")
 check("an engine without these fields is fine", not engine_says().keys() & {"model", "model_state", "delay_ms", "stems"})
+units = json.loads(ask("GET", "/api/status")[1])["machine"]["units"]
+if shutil.which("systemctl") and os.path.isdir("/run/systemd/system"):
+    check("the GPU model's service is listed", {"spectrum-engine", "spectrum-big"} <= units.keys(), units)
+else:
+    check("no systemd here: status works without services", units == {})
+check("only a true resting counts", [engine_says(resting=v)["resting"] for v in (True, False, 1, "true", None)] == [True] + [False] * 4)
+check("the engine's old timing fields are not passed on", not engine_says(behind_ms=1, block_ms_p99=2).keys() & {"behind_ms", "block_ms_p99"})
 check("broken values are left out", not engine_says(model=5, delay_ms="x", pass_ms=None, filled_blocks=True, stems=6).keys() & {"model", "model_state", "delay_ms", "pass_ms", "filled_blocks", "stems"})
 server.terminate(); server.wait(5)
-server = start("3")  # wait 3 seconds here instead of 120
-state = lambda **f: engine_says(**{"model": "instant", **f}).get("model_state")
-got = [state(), time.sleep(1.5) or state(), time.sleep(2) or state()]
-check("loading, then failed after the wait", got == ["loading", "loading", "failed"], got)
+server = start("3")  # wait 3 seconds here instead of 60
+state = lambda **f: engine_says(**{"model": "loading", **f}).get("model_state")
+for name in ("loading", "instant", "accurate"):  # instant: an older engine; accurate: not the chosen one
+    setting(model="accurate_6")
+    got = [state(model=name), time.sleep(1.5) or state(model=name), time.sleep(2) or state(model=name)]
+    check(f"engine says {name}: loading, then failed after the wait", got == ["loading", "loading", "failed"], got)
+setting(model="accurate_6")
+got = [state(), state(model="failed"), state(model="accurate_6"), state()]
+check("engine says failed: shown at once, and back to normal by itself", got == ["loading", "failed", "ok", "loading"], got)
+setting(model="accurate")
+got = [state(), time.sleep(3.2) or state(resting=True), state(resting=True, model="accurate"), state(), state(model="failed", resting=True),
+       state(source="none", model="accurate", resting=True), state(model="accurate")]
+check("resting is shown, and the wait starts again after it", got == ["loading", "resting", "resting", "loading", "failed", None, "ok"], got)
+setting(model="accurate_6"); state(); time.sleep(3.2)
 check("choosing again starts the wait again", setting(model="accurate") == 200 and state() == "loading")
 time.sleep(3.2)
 got = [state(), state(model="accurate"), state()]
 check("a late start counts, and a later drop waits again", got == ["failed", "ok", "loading"], got)
 time.sleep(3.2)
-got = [state(source="none"), state(source="off"), state(source="demo"), state()]
-check("no verdict without sound, and the wait starts again", got == [None, None, None, "loading"], got)
+got = [state(source="none"), state(source="off"), state(source="demo"), state(source="none", model="failed"), state(source="none", model="accurate_6"), state()]
+check("no verdict without sound, and the wait starts again", got == [None] * 5 + ["loading"], got)
 
 # Frames
 v = Viewer()

@@ -45,7 +45,7 @@ def play(path, frame, rate):
 
 def main():
     me, py = Path(__file__).resolve(), sys.executable
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as d:  # in memory like on the Orin: a slow disk would stall the engine
         d = Path(d); cfg, status, big = d / "config.json", d / "status.json", d / "big"
         def settings(**k):
             (d / "new").write_text(json.dumps({"source": "auto", "brightness": 1.0, **k})); (d / "new").rename(cfg)

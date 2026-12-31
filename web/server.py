@@ -36,11 +36,11 @@ LAYOUTS = [
     {"id": "lanes", "label": "Lanes", "scale": "full"},
     {"id": "sections", "label": "Sections", "scale": "zones"},
 ]
-MODELS = ["instant", "accurate", "accurate_6"]  # same names as in the engine
+MODELS = ["accurate", "accurate_6"]  # four or six stems; same names as in the engine
 LINE_MODES = ["live", "max", "slow"]
 SOURCES = ["auto", "line", "mic", "file", "demo", "off"]
 DEFAULTS = {
-    "source": "auto", "model": "instant", "layout": "layers", "band_width": 1, "bass_width": 5, "brightness": 0.4,
+    "source": "auto", "model": "accurate", "layout": "layers", "band_width": 1, "bass_width": 5, "brightness": 0.4,
     "fill": 0.25, "total_line": False, "total_line_mode": "live", "total_line_reset": 0,
     "auto_scale": True, "scale_seconds": 10,
     "stem_focus": 50,  # 0 soft to 100 sharp; same default as the engine
@@ -49,12 +49,12 @@ DEFAULTS = {
 # Saved only once accurate_6 is chosen: the engine reads the colors of its extra stems from the settings file.
 EXTRA_COLORS = {"guitar": "#00E0FF", "piano": "#A040FF"}
 ALL_COLORS = {**DEFAULTS["colors"], **EXTRA_COLORS}
-UNITS = ("spectrum-engine", "spectrum-demo", "claude-rc", "ssh", "nvpmodel", "orin-clocks", "nvfancontrol")
+UNITS = ("spectrum-engine", "spectrum-big", "spectrum-demo", "claude-rc", "ssh", "nvpmodel", "orin-clocks", "nvfancontrol")
 # These exact commands are also the only ones in /etc/sudoers.d/spectrum-web.
 ACTIONS = {
     "reboot": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "reboot"],
     "poweroff": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "poweroff"],
-    "restart-engine": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "spectrum-engine.service"],
+    "restart-engine": ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "restart", "spectrum-big.service", "spectrum-engine.service"],
     "restart-web": None,  # exits; systemd starts it again
 }
 HTML = Path(__file__).with_name("index.html").read_bytes()
@@ -264,10 +264,11 @@ def report(path):
             raw = json.loads(f.read(4096))
         if not number(raw["time"]) or abs(time.time() - raw["time"]) > 3:
             return None
-        out = {k: raw[k] for k in ("fps", "late_blocks", "behind_ms", "block_ms_p99", "level_db", "peak_db", "delay_ms", "pass_ms", "filled_blocks") if number(raw.get(k))}
+        out = {k: raw[k] for k in ("fps", "late_blocks", "level_db", "peak_db", "delay_ms", "pass_ms", "filled_blocks") if number(raw.get(k))}
         out["source"] = str(raw.get("source", ""))[:20]
         if isinstance(raw.get("model"), str):
-            out["model"] = raw["model"][:20]  # the separation that is really running
+            out["model"] = raw["model"][:20]  # what really runs, or "loading" or "failed"
+        out["resting"] = raw.get("resting") is True
         if isinstance(raw.get("stems"), list):
             out["stems"] = len(raw["stems"])
         return raw["time"], out
@@ -289,11 +290,16 @@ waiting = {}  # the chosen separation that is not running yet: since when
 
 
 def model_state(now):
-    """ok, loading or failed. None while no sound is being separated, because the engine rests the bigger models then."""
+    """ok, resting, loading or failed. None while no sound is being separated, because the engine rests the model then."""
     with config_lock:
         if not now or "model" not in now or now["source"] not in ("line", "mic", "file"):
             waiting.clear()
             return None
+        if now["model"] == "failed":
+            return "failed"  # the engine's own verdict; it keeps trying
+        if now["resting"]:
+            waiting.clear()  # nothing loads in silence; the wait starts when sound returns
+            return "resting"
         chosen = settings(load_raw())["model"]
         if now["model"] == chosen:
             waiting.clear()
