@@ -181,6 +181,7 @@ static void voice_loop(void*) {
 }
 
 void setup() {
+    Serial.setTxBufferSize(1024);  // the default cuts the info line short
     Serial.begin(115200);
     lock = xSemaphoreCreateMutex();
 
@@ -210,6 +211,7 @@ void setup() {
 
     xTaskCreatePinnedToCore(voice_loop, "voice", 6144, nullptr, 2, nullptr, 0);
     ArduinoOTA.setMdnsEnabled(false).setPassword(WIFI_PASSWORD);
+    ArduinoOTA.onEnd([] { esp_wifi_deauth_sta(0); delay(200); });  // so that the Orin knows and joins again
     ArduinoOTA.begin();
 }
 
