@@ -210,7 +210,7 @@ The Orin is new and the microSD card is blank, so this is a clean install with n
 
 - **C++ with no memory allocation in the live loop.** Python is for setup and experiments.
 - **Core assignment:** separation uses cores 3–5, one for each of the model's three networks, at real-time priority. Audio capture (also real-time), spectrum, drawing, network output and Linux share cores 0–2.
-- **Separation engine:** StemgenRT's C++ engine with our Arm code (`models/`), 32-bit weights. 16-bit saved only about 0.02 ms and was less exact.
+- **Separation engine:** StemgenRT's C++ engine with our Arm code (`cpu-model/`), 32-bit weights. 16-bit saved only about 0.02 ms and was less exact.
 - **Three-block buffer (8.7 ms)** after separation, to hide rare short stalls. It delays only the colors.
 - **Lock-free ring buffers** between jobs. If one falls behind, drop old data and never block audio.
 - **Stage 2 only: shared memory buffers.** Audio blocks are small, and [NVIDIA recommends pinned memory](https://docs.nvidia.com/cuda/cuda-for-tegra-appnote/index.html) for small buffers used by both CPU and GPU. Buffers only the GPU touches stay in device memory.

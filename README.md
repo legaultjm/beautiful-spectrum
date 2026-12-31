@@ -65,7 +65,7 @@ How often a band gets the color of the instrument that is really loudest there, 
 |---|---|---|---|
 | **`accurate`: HTDemucs** | about 0.3 s | **86%** | **77%** |
 | `accurate_6`: adds guitar and piano | about 0.3 s | 84% ¹ | 74% ¹ |
-| Tried and dropped: StemgenRT on the processor | about 15 ms | 72% | 65% |
+| Optional: [StemgenRT on the processor](cpu-model) | about 15 ms | 72% | 65% |
 
 ¹ Counts guitar and piano as "other". How well it tells them apart hasn't been measured.
 
@@ -100,9 +100,10 @@ python3 tests/run.py
 | [`engine/`](engine) | The live engine: sound input, separation, bands, levels. Start with [`engine.cpp`](engine/engine.cpp) |
 | [`render/`](render) | The looks, and the demo with made-up music |
 | [`web/`](web) | The admin page: one server file and one page |
+| [`cpu-model/`](cpu-model) | Optional: a faster but less accurate model that runs on the processor |
 | [`setup/`](setup) | Prepares a new Orin. [`claude_access.sh`](setup/claude_access.sh) is optional: it lets Claude run the Orin, with full administrator rights |
 | [`tests/`](tests) | The one-minute self-test |
-| [`research/`](research) | How the accuracy numbers were made, an untrained model of our own, and the earlier model for the processor |
+| [`research/`](research) | How the accuracy numbers were made, and an untrained model of our own |
 | [`docs/`](docs) | [Build guide](docs/build.md), [frames, settings and status](docs/frame_and_control.md), [design notes](docs/design.md) |
 
 ## Still to come

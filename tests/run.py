@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Runs the built engine for about a minute on made-up music, with stand-ins for the hardware.
 
-  python3 tests/run.py        (after build.sh; needs numpy)
+  python3 tests/run.py                (after build.sh; needs numpy)
+  python3 tests/run.py --cpu-model    (after cpu-model/build.sh too: with the model for the processor)
 
 Checks: microphone, line input taking over and letting go, quiet room going dark, and the
 link to the separation model with a stand-in for it: gray bars until it answers, a crash, a restart
@@ -11,7 +12,8 @@ import json, os, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
 if len(sys.argv) != 4: import numpy as np  # the player must start quickly
 ROOT = Path(__file__).resolve().parent.parent
-PORT = 5031
+CPU = "--cpu-model" in sys.argv
+PORT = 5032 if CPU else 5031
 
 def music(seconds, rate):
     t = np.arange(int(seconds * rate)) / rate; rng = np.random.default_rng(1)
@@ -48,6 +50,7 @@ def main():
         def settings(**k):
             (d / "new").write_text(json.dumps({"source": "auto", "brightness": 1.0, **k})); (d / "new").rename(cfg)
         def helper():
+            if CPU: return subprocess.Popen([ROOT / "build/cpu_model", ROOT / "cpu-model/native/network.dat", ROOT / "cpu-model/native/head.dat", "--big", big])
             return subprocess.Popen([py, ROOT / "engine/big_model.py", big], env={**os.environ, "BIG_FAKE": ".12", "OMP_NUM_THREADS": "1"}, preexec_fn=lambda: os.nice(10))
         recording(d / "mic", True, .05, 0, 60); recording(d / "line", False, .3, 6, 11)
         settings()
@@ -82,7 +85,7 @@ def main():
     check("music on the line input takes over", seen[10]["source"] == "line" and seen[10]["lit"] > 200)
     check("a quiet line input goes dark", seen[21]["lit"] < 60)
     check("gray bars before the model answers", seen[5]["model"] == "loading" and seen[5]["color"] == 0)
-    check("the model takes over, in color", seen[33]["model"] == "accurate" and seen[33]["delay_ms"] > 200 and seen[33]["color"] > 100)
+    check("the model takes over, in color", seen[33]["model"] == "accurate" and (seen[33]["delay_ms"] > 200) != CPU and seen[33]["color"] > 100)
     check("gray again after a crash", seen[37]["model"] == "loading" and seen[37]["color"] == 0 and seen[37]["lit"] > 200)
     check("the model comes back", seen[43]["model"] == "accurate")
     check("six stems", seen[49]["model"] == "accurate_6" and len(seen[49]["stems"]) == 6)

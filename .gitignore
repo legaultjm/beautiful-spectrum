@@ -7,5 +7,6 @@
 *.wav
 __pycache__/
 .venv/
-/research/cpu-model/native/
+/cpu-model/native/
+/cpu-model/generated/
 *.dat
