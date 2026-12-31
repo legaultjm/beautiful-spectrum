@@ -1,7 +1,5 @@
 # Built or downloaded by build.sh and install.sh
 /build/
-/models/native/
-/models/generated/
 # Private to one home
 /config.json
 /calibration/
@@ -9,3 +7,5 @@
 *.wav
 __pycache__/
 .venv/
+/research/cpu-model/native/
+*.dat

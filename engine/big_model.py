@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HTDemucs beside the live engine, for the "accurate" setting. Talks to big.h through shared memory.
+"""HTDemucs on the graphics chip, for the live engine. Talks to big.h through shared memory.
 
   big_model.py [SHARED_MEMORY_FILE]
 
@@ -7,12 +7,13 @@ Works on the newest 2 s of sound, again and again, and answers with the part it 
 The last 50 ms are held back, because sound after a moment helps to separate it.
 """
 import mmap, os, sys, time
-import numpy as np, torch
+import numpy as np
+FAKE = float(os.environ.get("BIG_FAKE", 0))  # tests: seconds per pass; shares the sound out, no PyTorch needed
+if not FAKE: import torch
 PATH = sys.argv[1] if len(sys.argv) > 1 else "/dev/shm/spectrum-big"
 IN, OUT, STEMS, WINDOW, AFTER = 1024, 512, 6, 689, 17
 NAMES = ("drums", "bass", "vocals", "other", "guitar", "piano")
 SIZE = 128 + 8 * IN + 8 * OUT + 1024 * IN + 1024 * STEMS * OUT
-DEV = "cuda" if torch.cuda.is_available() else "cpu"
 
 class Link:
     def __init__(self):
@@ -29,20 +30,24 @@ class Link:
         except OSError: return True
 
 def load(stems):
-    if os.environ.get("BIG_FAKE"):  # tests: shares the sound out, no weights needed
-        def fake(x):
-            time.sleep(float(os.environ["BIG_FAKE"])); return torch.stack([x[0] * w for w in (.4, .3, .1, .2, 0, 0)])
+    """Returns run(sound, n): the newest n samples of all six stems. Runs on the graphics chip only."""
+    if FAKE:
+        def fake(x, n):
+            time.sleep(FAKE); return np.stack([x[:, -n:] * w for w in (.4, .3, .1, .2, 0, 0)])
         return fake
+    if not torch.cuda.is_available(): sys.exit("PyTorch can't use the graphics chip")
+    torch.cuda.empty_cache()
     from demucs.pretrained import get_model
     m = get_model("htdemucs" if stems == 4 else "htdemucs_6s"); m = m.models[0] if hasattr(m, "models") else m
-    m.use_train_segment = False; m.to(DEV).eval()
+    m.use_train_segment = False; m.to("cuda").eval()
     order = [m.sources.index(n) for n in NAMES if n in m.sources]
-    def run(x):
-        with torch.autocast(DEV, dtype=torch.float16, enabled=DEV == "cuda"): y = m(x)[0, order].float()
-        return y if len(order) == STEMS else torch.cat([y, torch.zeros_like(y[:STEMS - len(order)])])
+    def run(x, n):
+        out = np.zeros((STEMS, 2, n), "f4")
+        with torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16):
+            out[:len(order)] = m(torch.from_numpy(x).to("cuda")[None])[0, order][..., -n:].float().cpu().numpy()
+        return out
     return run
 
-@torch.inference_mode()
 def main():
     link, model, have, tail, given, last, took = None, None, 0, None, 0, 0, []
     fade = np.arange(1, 129, dtype="f4") / 129
@@ -56,10 +61,9 @@ def main():
         if want not in (4, 6): time.sleep(.1); last = given = 0; tail = None; continue
         if want != have:
             model = None
-            if DEV == "cuda": torch.cuda.empty_cache()
             model, have, took = load(want), want, []
             for i in range(12):
-                a = time.monotonic(); model(torch.randn(1, 2, WINDOW * 128, device=DEV) * .1)[..., -1:].cpu()
+                a = time.monotonic(); model(np.random.default_rng(i).normal(0, .1, (2, WINDOW * 128)).astype("f4"), 6400)
                 if i > 3: took.append(time.monotonic() - a)
             last = given = 0; tail = None
         end = int(link.head[2])
@@ -72,8 +76,7 @@ def main():
         level = max(float(np.sqrt((x ** 2).mean())), 1e-6) * 10
         first, stop = max(given, end - AFTER - 200, 0), end - AFTER
         if stop <= first: time.sleep(.002); continue
-        y = model(torch.from_numpy(x / level).to(DEV)[None])
-        y = y[..., (first - end) * 128:].cpu().numpy() * level  # to the newest sample
+        y = model((x / level).astype("f4"), (end - first) * 128) * level  # to the newest sample
         if not np.isfinite(y).all(): continue
         y = y.reshape(STEMS, 2, -1, 128).transpose(2, 0, 1, 3)
         if tail is not None and tail[0] == first: y[0] = tail[1] * (1 - fade) + y[0] * fade

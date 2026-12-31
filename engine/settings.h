@@ -16,7 +16,7 @@ struct Settings {
     bool auto_scale = true;    // fit the height to the music's average level
     float scale_seconds = 10;  // how slowly
     float stem_focus = 50;     // 0 to 100: how strongly weak stems give way
-    std::string model = "instant";  // or accurate, accurate_6: a bigger model, with the picture later
+    std::string model = "accurate";  // or accurate_6, with guitar and piano
     int stems() const { return model == "accurate_6" ? 6 : 4; }
     looks::Settings look;
 };
@@ -78,7 +78,7 @@ inline bool load_settings(const std::string& path, Settings& out) {
         const Json j(text);
         Settings s;
         if (auto i = j.text.find("source"); i != j.text.end()) s.source = i->second;
-        if (auto i = j.text.find("model"); i != j.text.end()) s.model = i->second;
+        if (auto i = j.text.find("model"); i != j.text.end() && i->second == "accurate_6") s.model = i->second;
         if (auto i = j.number.find("bass_width"); i != j.number.end()) {
             const float v = std::strtof(i->second.c_str(), nullptr);
             if (std::isfinite(v)) s.bass_width = std::clamp(v, 2.f, 10.f);

@@ -36,7 +36,7 @@ public:
         if (rest_ < 60 && ++rest_ == 60) std::memset(base_ + kInStampAt, 0, kSize - kInStampAt);
     }
     void wipe() { std::memset(base_, 0, kSize); }
-    // One block, left then right. Called by the separator thread.
+    // One block, left then right. Called by the audio input thread.
     void push(long k, const float* x) {
         if (!head(1)) return;
         std::memcpy(base_ + kInAt + std::size_t(k % kIn) * 1024, x, 1024);

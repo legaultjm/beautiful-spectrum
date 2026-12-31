@@ -1,6 +1,6 @@
 {
   "source": "auto",
-  "model": "instant",
+  "model": "accurate",
   "layout": "layers",
   "brightness": 0.4,
   "auto_scale": true

@@ -3,9 +3,9 @@
 
   python3 tests/run.py        (after build.sh; needs numpy)
 
-Checks: microphone, line input taking over and letting go, quiet room going dark, and the accurate
-mode with a stand-in for the bigger model, including a crash of it. A few late blocks are normal on
-a PC, which doesn't reserve cores for the engine. A busy or slow PC can fail on timing alone.
+Checks: microphone, line input taking over and letting go, quiet room going dark, and the
+link to the separation model with a stand-in for it: gray bars until it answers, a crash, a restart
+and six stems. A busy or slow PC can fail on timing alone.
 """
 import json, os, signal, socket, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -52,15 +52,16 @@ def main():
         recording(d / "mic", True, .05, 0, 60); recording(d / "line", False, .3, 6, 11)
         settings()
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); sock.bind(("127.0.0.1", PORT)); sock.settimeout(.2)
-        engine = subprocess.Popen([ROOT / "build/engine", ROOT / "models/native/network.dat", ROOT / "models/native/head.dat",
+        engine = subprocess.Popen([ROOT / "build/engine",
             "--mic-command", f"exec {py} -S {me} {d}/mic 6 48000", "--line-command", f"exec {py} -S {me} {d}/line 8 44100",
             "--config", cfg, "--status", status, "--big", big, "--port", str(PORT), "--seconds", "50"], stdout=subprocess.PIPE, text=True)
-        import importlib.util
-        torch = importlib.util.find_spec("torch") is not None
-        worker = helper() if torch else None
+        worker = None
+        def start_model():
+            nonlocal worker
+            worker = helper()
         start, image, seen, fails = time.monotonic(), np.zeros((32, 128, 3), "u1"), {}, []
-        plan = {15: lambda: settings(source="mic"), 18: lambda: settings(source="line"), 22: lambda: settings(source="mic", model="accurate")}
-        if torch: plan |= {34: lambda: worker.send_signal(signal.SIGKILL), 38: lambda: settings(source="mic", model="accurate_6")}
+        plan = {15: lambda: settings(source="mic"), 18: lambda: settings(source="line"), 6: start_model, 23: lambda: settings(source="mic"),
+                34: lambda: worker.send_signal(signal.SIGKILL), 38: start_model, 44: lambda: settings(source="mic", model="accurate_6")}
         second = 0
         while engine.poll() is None:
             try:
@@ -71,20 +72,22 @@ def main():
             second += 1
             if second in plan: plan[second]()
             if status.exists():
-                s = json.loads(status.read_text()); seen[second] = {**s, "lit": int((image.max(2) > 20).sum())}
-                print(f"{second:3d} s  {s['source']:5s} {s['model']:10s} {s['delay_ms']:4d} ms late, {s['fps']:.0f} fps, late blocks {s['late_blocks']}, lit pixels {seen[second]['lit']}")
+                s = json.loads(status.read_text()); seen[second] = {**s, "lit": int((image.max(2) > 20).sum()),
+                                "color": int((np.ptp(image.astype(int), 2) > 20).sum())}
+                print(f"{second:3d} s  {s['source']:5s} {s['model']:10s} {s['delay_ms']:4d} ms late, {s['fps']:.0f} fps, late blocks {s['late_blocks']}, lit pixels {seen[second]['lit']}, colored {seen[second]['color']}")
         if worker: worker.kill()
         text = engine.stdout.read(); print(text)
     def check(name, ok): print("ok  " if ok else "FAIL", name); fails.append(name) if not ok else None
     check("the microphone plays first", seen[5]["source"] == "mic" and seen[5]["lit"] > 200)
     check("music on the line input takes over", seen[10]["source"] == "line" and seen[10]["lit"] > 200)
     check("a quiet line input goes dark", seen[21]["lit"] < 60)
-    if torch:
-        check("the bigger model takes over", seen[33]["model"] == "accurate" and seen[33]["delay_ms"] > 200)
-        check("the live model fills in after a crash", seen[37]["model"] == "instant" and seen[37]["delay_ms"] < 20)
-    else: print("skip accurate mode: PyTorch is not installed")
-    late = int(text.split("not hidden by the buffer ")[1].split(",")[0]); blocks = int(text.split("blocks ")[1].split(",")[0])
-    check(f"sound separated in time ({late} of {blocks} blocks late; 0 on the Orin)", late < blocks * .005)
+    check("gray bars before the model answers", seen[5]["model"] == "loading" and seen[5]["color"] == 0)
+    check("the model takes over, in color", seen[33]["model"] == "accurate" and seen[33]["delay_ms"] > 200 and seen[33]["color"] > 100)
+    check("gray again after a crash", seen[37]["model"] == "loading" and seen[37]["color"] == 0 and seen[37]["lit"] > 200)
+    check("the model comes back", seen[43]["model"] == "accurate")
+    check("six stems", seen[49]["model"] == "accurate_6" and len(seen[49]["stems"]) == 6)
+    late = seen[33]["late_blocks"]
+    check(f"no sound missed by the model ({late} blocks of 128 samples; 0 on the Orin)", late < 60)
     sys.exit(bool(fails))
 
 if __name__ == "__main__":

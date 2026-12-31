@@ -1,5 +1,5 @@
 [Unit]
-Description=Bigger separation model for the "accurate" setting
+Description=Stem separation on the graphics chip (HTDemucs)
 After=spectrum-engine.service
 
 [Service]

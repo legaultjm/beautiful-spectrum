@@ -1,6 +1,7 @@
-// Live engine: audio in, stems separated, 60 frames a second out over UDP.
+// Live engine: audio in, 60 frames a second out over UDP. big_model.py separates the stems on the
+// graphics chip; this program only carries the sound, measures the bands and draws.
 //
-//   engine network.dat head.dat [options]
+//   engine [options]
 //     --file F    raw 44.1 kHz stereo float file, looped when there is no microphone
 //     --mic-command C  use this program instead of the UMIK-1 (tests)
 //     --mic-cal F microphone calibration file (default mic-calibration.txt, optional)
@@ -9,13 +10,12 @@
 //     --panel IP  also send frames to the panels         --size WxH  default 128x32
 //     --big F     memory shared with big_model.py (default /dev/shm/spectrum-big)
 //     --port N    local preview port (default 5005; use another for tests)
-//     --rt        pin separation to cores 3-5 at real-time priority
+//     --rt        audio input at real-time priority, everything on cores 0-2
 //     --seconds S stop after S seconds and print a summary
 //
-// Timing: a block is 128 samples, 2.9 ms. Each has one block of time to be separated, plus a
-// buffer of kBuffer blocks that hides short stalls. The bars run at the same delay, so that
-// colors and heights belong together. With the "accurate" setting, big_model.py separates on the
-// graphics chip and the picture runs as late as that needs; missing blocks come from the live model.
+// Timing: a block is 128 samples, 2.9 ms. The picture runs as late as the separation needs, about
+// 0.3 s, so that colors and heights belong together. While the graphics chip isn't answering
+// (loading, or stopped), the bars are gray and about 15 ms late.
 #include "bands.h"
 #include "big.h"
 #include "input.h"
@@ -23,7 +23,6 @@
 #include "line.h"
 #include "settings.h"
 #include "tone.h"
-#include "fused_chain.h"
 #include <arpa/inet.h>
 #include <atomic>
 #include <chrono>
@@ -38,11 +37,10 @@
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
-using Chain = stemgenrt::fused::Chain;
 using Clock = std::chrono::steady_clock;
 using Ns = std::chrono::nanoseconds;
 
-constexpr int kBlock = 128, kRing = 512, kLost = 64, kBuffer = 3;
+constexpr int kBlock = 128, kRing = 512, kPlain = 4;  // kPlain: delay of the gray bars, in blocks
 constexpr std::int64_t kPeriod = 2902494;  // ns
 static std::atomic<bool> quit{false};
 static std::int64_t now() { return std::chrono::duration_cast<Ns>(Clock::now().time_since_epoch()).count(); }
@@ -60,54 +58,15 @@ static bool realtime(int first, int last, int priority) {
 
 struct Shared {
     // Block k lives in slot k % kRing. A reader must check afterwards that it was not overwritten.
-    std::vector<float> mix = std::vector<float>(kRing * 256), stems = std::vector<float>(kRing * 1024);
+    std::vector<float> mix = std::vector<float>(kRing * 256);
     std::array<std::atomic<std::int64_t>, kRing> due{};
-    std::array<std::atomic<long>, kRing> ready{};  // k + 1 once block k is separated
     std::atomic<long> captured{0};                 // blocks received so far
-    std::atomic<bool> idle{false}, failed{false}, rt_failed{false};
+    std::atomic<bool> rt_failed{false};
     std::atomic<char> want{'-'}, playing{'-'};    // a(uto), l(ine), m(ic), f(ile) or - for none
-    std::atomic<long> separated{0}, skipped{0}, over{0};
     std::atomic<float> peak{0};                    // loudest input sample since the last status
-    std::atomic<std::int64_t> behind{0};           // worst since the last status, ns
-    std::array<std::atomic<int>, 400> took{};      // histogram, 0.02 ms steps, since the last status
 };
 
-// Runs the three networks on three threads and joins them. Helpers sleep between blocks.
-class Separator {
-public:
-    Separator(std::ifstream& w, std::ifstream& h, Shared& s, bool rt) : model_(std::make_unique<Chain>(w, h, 32)), s_(s) {
-        for (int j = 1; j < 3; ++j) helpers_.emplace_back([this, j, rt] {
-            if (rt && !realtime(3 + j, 3 + j, 40)) s_.rt_failed = true;
-            for (long seen = 0;; ++seen) {
-                job_.wait(seen);
-                if (stop_) return;
-                run(j);
-                done_.fetch_add(1);
-            }
-        });
-    }
-    ~Separator() { stop_ = true; job_.fetch_add(1); job_.notify_all(); for (auto& t : helpers_) t.join(); }
-    void process(const float* x, float* y) {
-        x_ = x;
-        done_ = 0;
-        job_.fetch_add(1);
-        job_.notify_all();
-        run(0);
-        while (done_.load() != 2) {}
-        if (!s_.failed) model_->join(x, y);
-    }
-private:
-    void run(int j) { try { model_->branch(j, x_); } catch (...) { s_.failed = true; } }
-    std::unique_ptr<Chain> model_;
-    Shared& s_;
-    std::vector<std::thread> helpers_;
-    std::atomic<long> job_{0};
-    std::atomic<int> done_{0};
-    std::atomic<bool> stop_{false};
-    const float* x_ = nullptr;
-};
-
-static void capture(Shared& s, const std::string& file, const std::string& mic_command, const std::vector<std::string>& line_commands, bool rt) {
+static void capture(Shared& s, Big& big, const std::string& file, const std::string& mic_command, const std::vector<std::string>& line_commands, bool rt) {
     if (rt && !realtime(0, 2, 45)) s.rt_failed = true;
     std::vector<float> clip;
     if (!file.empty()) {
@@ -119,6 +78,8 @@ static void capture(Shared& s, const std::string& file, const std::string& mic_c
     }
     Lines lines(line_commands);
     long k = 0;
+    Tone tone;
+    std::array<float, 256> heard;  // what the separator gets
     auto deliver = [&](const float* x, std::int64_t due) {
         float* m = s.mix.data() + k % kRing * 256;
         for (int i = 0; i < kBlock; ++i) for (int c = 0; c < 2; ++c) {
@@ -126,9 +87,14 @@ static void capture(Shared& s, const std::string& file, const std::string& mic_c
             m[c * kBlock + i] = std::isfinite(v) ? std::clamp(v, -4.f, 4.f) : 0.f;
             if (std::abs(v) > s.peak) s.peak = std::abs(v);
         }
+        std::copy_n(m, 256, heard.begin());
+        if (s.playing == 'm') {  // the microphone sends one channel twice
+            tone.process(heard.data(), kBlock);
+            std::copy_n(heard.begin(), kBlock, heard.begin() + kBlock);
+        }
+        big.push(k, heard.data());
         s.due[k % kRing] = due;
         s.captured.store(++k, std::memory_order_release);
-        s.captured.notify_all();
     };
     std::size_t at = 0;
     while (!quit) {
@@ -160,39 +126,6 @@ static void capture(Shared& s, const std::string& file, const std::string& mic_c
                 at = (at + 256) % clip.size();
             }
         } else { s.playing = '-'; sleep_to(now() + 100000000); }
-    }
-    s.captured.fetch_add(1);  // wake the separator so it can see `quit`
-    s.captured.notify_all();
-}
-
-static void separate(Shared& s, Separator& model, Big& big, bool rt) {
-    if (rt && !realtime(3, 3, 40)) s.rt_failed = true;
-    std::vector<float> y(1024);
-    std::array<float, 256> x;
-    Tone tone;
-    for (long k = 0;;) {
-        s.captured.wait(k, std::memory_order_acquire);
-        if (quit || s.failed) return;
-        const long have = s.captured.load(std::memory_order_acquire);
-        if (have <= k) continue;
-        if (s.idle) { k = have; continue; }
-        if (have - k > kLost) { s.skipped += have - 1 - k; k = have - 1; }  // hopelessly behind: drop to live
-        const std::int64_t a = now();
-        std::copy_n(s.mix.data() + k % kRing * 256, 256, x.begin());
-        if (s.playing == 'm') {  // the microphone sends one channel twice
-            tone.process(x.data(), kBlock);
-            std::copy_n(x.begin(), kBlock, x.begin() + kBlock);
-        }
-        big.push(k, x.data());
-        model.process(x.data(), y.data());  // copes with quiet input: same result 50 dB down
-        const std::int64_t b = now(), behind = b - s.due[k % kRing] - kPeriod;
-        std::copy(y.begin(), y.end(), s.stems.begin() + k % kRing * 1024);
-        s.ready[k % kRing].store(k + 1, std::memory_order_release);
-        ++s.took[std::min<std::int64_t>(399, (b - a) / 20000)];
-        if (behind > 0) ++s.over;
-        if (behind > s.behind) s.behind = behind;
-        ++s.separated;
-        ++k;
     }
 }
 
@@ -231,7 +164,7 @@ private:
 
 int main(int argc, char** argv) try {
     std::string file, command, cal = "mic-calibration.txt", config = "config.json", status = "/dev/shm/spectrum-status.json", big_path = "/dev/shm/spectrum-big";
-    std::vector<std::string> weights, line_commands, hosts{"127.0.0.1"};
+    std::vector<std::string> line_commands, hosts{"127.0.0.1"};
     int width = 128, height = 32, port = 5005;
     double seconds = 0;
     bool rt = false;
@@ -250,12 +183,8 @@ int main(int argc, char** argv) try {
         else if (a == "--line-command") line_commands.push_back(value());
         else if (a == "--seconds") seconds = std::stod(value());
         else if (a == "--rt") rt = true;
-        else if (a[0] == '-') throw std::runtime_error("Unknown option " + a);
-        else weights.push_back(a);
+        else throw std::runtime_error("Unknown option " + a);
     }
-    if (weights.size() != 2) { std::fputs("Usage: engine network.dat head.dat [options]\n", stderr); return 2; }
-    std::ifstream w(weights[0], std::ios::binary), h(weights[1], std::ios::binary);
-    if (!w || !h) { std::fputs("Cannot open the weight files\n", stderr); return 2; }
     std::signal(SIGINT, [](int) { quit = true; });
     std::signal(SIGTERM, [](int) { quit = true; });
 
@@ -273,36 +202,31 @@ int main(int argc, char** argv) try {
     };
     reload();
     if (rt && mlockall(MCL_CURRENT | MCL_FUTURE)) s->rt_failed = true;
-    auto model = std::make_unique<Separator>(w, h, *s, rt);
-    std::thread worker([&] { separate(*s, *model, big, rt); });
-    std::thread input([&] { capture(*s, file, command, line_commands, rt); });
+    std::thread input([&] { capture(*s, big, file, command, line_commands, rt); });
     if (rt) realtime(0, 2, 0);
 
     looks::Renderer renderer(width, height);
     std::unique_ptr<Bands> live, parts;
     Levels levels;
     double bank_width = 0;
-    int stems = 0, lag = 1 + kBuffer;  // stems drawn; blocks between sound and picture
-    long filled = 0;                   // blocks the bigger model missed
+    int stems = 0, lag = kPlain;       // stems drawn; blocks between sound and picture
+    std::array<float, 6> share{};      // of each stem in the newest answer, to bridge a missing block
+    std::int64_t asked = 0;            // when sound began to arrive without an answer
     std::vector<float> correct;
     std::filesystem::file_time_type cal_seen{};
     std::int64_t heard = 0;
-    std::vector<float> a, b, mix, stem;
-    const std::vector<float> nothing(kBlock, 0.f);
+    std::vector<float> a, b, mix, stem, bridge(kBlock);
     std::vector<std::uint8_t> rgb(std::size_t(width) * height * 3);
-    long got = 0, mix_at = 0, stem_at = 0, late = 0, late_total = 0, over_total = 0, hist_total = 0, frames = 0, frames_total = 0;
-    std::array<long, 400> hist{};
-    double worst_behind = 0, draw_worst = 0, draw_sum = 0;
+    long got = 0, mix_at = 0, stem_at = 0, late = 0, frames = 0, frames_total = 0;
+    double draw_worst = 0, draw_sum = 0;
     const std::int64_t begin = now();
     std::int64_t next = begin, last = begin, next_status = begin + 1000000000;
-    while (!quit && !s->failed) {
+    while (!quit) {
         next += 16666667;
         sleep_to(next);
         const std::int64_t t = now();
         if (t - next > 100000000) next = t;  // after a long pause, do not rush to catch up
         const bool silent = set.source == "off" || set.source == "demo";
-        // Coming back from silence: skip the blocks that were never separated.
-        if (s->idle.exchange(silent) && !silent) stem_at = s->captured + 2;
         const int n = renderer.bands(set.look);
         if (!live || live->size() != n || bank_width != set.bass_width || stems != set.stems()) {
             bank_width = set.bass_width;
@@ -319,27 +243,35 @@ int main(int argc, char** argv) try {
         const long have = s->captured.load(std::memory_order_acquire);
         if (have != got) { got = have; heard = t; }
         if (const char p = s->playing; p != '-') { levels.mic = p == 'm'; levels.line = p == 'l'; }
-        big.want(set.model == "instant" || silent ? 0 : stems);
-        const int slow = set.model == "instant" ? 0 : big.delay(stems, t);
-        // The delay follows the bigger model only when it must, so that the picture runs evenly.
-        if (!slow) lag = 1 + kBuffer;
+        big.want(silent ? 0 : stems);
+        const int slow = big.delay(stems, t);  // 0 while the graphics chip isn't answering
+        if (slow || silent || t - heard > 200000000) asked = t;
+        // The delay follows the model only when it must, so that the picture runs evenly.
+        if (!slow) lag = kPlain;
         else if (slow > lag || slow < lag - 15) lag = slow + 4;
-        // Stems, each at a fixed delay: its own block of time plus the buffer, or the bigger model's.
         if (have - stem_at > kRing / 2) stem_at = have - 1;
         for (; stem_at < have && s->due[stem_at % kRing] + lag * kPeriod <= t; ++stem_at) {
-            if (const float* y = slow ? big.get(stem_at) : nullptr) {
+            const float* x = s->mix.data() + stem_at % kRing * 256;
+            const float* y = slow ? big.get(stem_at) : nullptr;
+            if (y) {
+                float all = 1e-12f;
+                for (int j = 0; j < stems; ++j) {
+                    share[j] = 0;
+                    for (int i = 0; i < 256; ++i) share[j] += std::abs(y[j * 256 + i]);
+                    all += share[j];
+                }
+                for (float& v : share) v /= all;
                 for (int c = 0; c < 2 * stems; ++c) parts->feed(c, y + c * kBlock, kBlock);
                 continue;
             }
-            if (slow) ++filled;
-            if (s->ready[stem_at % kRing].load(std::memory_order_acquire) != stem_at + 1) {
-                if (!silent) { ++late; if (have - stem_at < kLost) break; }  // not hidden by the buffer; try again next frame
-                continue;
+            if (slow && !silent) ++late;
+            if (!slow) { share = {}; share[3] = 1; }  // all gray, drawn as one stem
+            for (int c = 0; c < 2 * stems; ++c) {
+                for (int i = 0; i < kBlock; ++i) bridge[i] = x[c % 2 * kBlock + i] * share[c / 2];
+                parts->feed(c, bridge.data(), kBlock);
             }
-            for (int c = 0; c < 8; ++c) parts->feed(c, s->stems.data() + stem_at % kRing * 1024 + c * kBlock, kBlock);
-            for (int c = 8; c < 2 * stems; ++c) parts->feed(c, nothing.data(), kBlock);
         }
-        // The bars use exactly the sound the stems came from, about 15 ms ago. Newer bars with older
+        // The bars use exactly the sound the stems came from. Newer bars with older
         // colors got 2 to 4% more of them wrong.
         if (stem_at - mix_at > kRing / 2) mix_at = stem_at - 1;
         for (; mix_at < stem_at; ++mix_at)
@@ -355,7 +287,9 @@ int main(int argc, char** argv) try {
             levels.scale_seconds = set.scale_seconds;
             levels.stem_focus = set.stem_focus;
             levels.update(mix, stem, dt);
-            renderer.render({levels.stem.data(), levels.total.data(), levels.drum_hit}, dt, set.look, rgb.data());
+            looks::Settings look = set.look;
+            if (!slow) look.colors.assign(stems, looks::parse_color("#B0B0B0", {}));
+            renderer.render({levels.stem.data(), levels.total.data(), levels.drum_hit}, dt, look, rgb.data());
             sender.send(rgb, width, height);
             ++frames;
             const double ms = double(now() - t) * 1e-6;
@@ -363,25 +297,16 @@ int main(int argc, char** argv) try {
         }
         if (t >= next_status) {
             const double span = double(t - next_status + 1000000000) * 1e-9;
-            long total = 0, count = 0;
-            std::array<int, 400> took;
-            for (int i = 0; i < 400; ++i) { took[i] = s->took[i].exchange(0); total += took[i]; hist[i] += took[i]; }
-            hist_total += total;
-            int p99 = 0;
-            while (p99 < 399 && (count += took[p99]) < total * .99) ++p99;
-            const double behind = std::max(0., double(s->behind.exchange(0)) * 1e-6);
-            if (t - begin > 3000000000) { late_total += late; over_total += s->over.exchange(0); worst_behind = std::max(worst_behind, behind); }
-            else s->over = 0;
             const std::string tmp = status + ".tmp";
             // The demo program writes its own status, and the page shows whichever is newer.
             if (std::FILE* f = set.source == "demo" ? nullptr : std::fopen(tmp.c_str(), "w")) {
-                std::fprintf(f, "{\"time\": %lld, \"source\": \"%s\", \"fps\": %.1f, \"late_blocks\": %ld, \"behind_ms\": %.2f, \"block_ms_p99\": %.2f, \"level_db\": %.1f, \"scale_db\": %.1f, \"peak_db\": %.1f, \"model\": \"%s\", \"delay_ms\": %.0f, \"filled_blocks\": %ld, \"pass_ms\": %.0f, \"stems\": [\"drums\", \"bass\", \"vocals\", \"other\"%s]}\n",
-                             (long long)std::time(nullptr), silent ? set.source.c_str() : s->playing == 'l' ? "line" : s->playing == 'm' ? "mic" : s->playing == 'f' ? "file" : "none", double(frames) / span, late_total, behind, total ? (p99 + 1) * .02 : 0., levels.level_db, levels.top_db, 20 * std::log10(s->peak.exchange(0) + 1e-6f),
-                             slow ? set.model.c_str() : "instant", lag * kPeriod * 1e-6, filled, slow ? big.pass_ms() : 0., stems == 6 ? ", \"guitar\", \"piano\"" : "");
+                std::fprintf(f, "{\"time\": %lld, \"source\": \"%s\", \"fps\": %.1f, \"late_blocks\": %ld, \"level_db\": %.1f, \"scale_db\": %.1f, \"peak_db\": %.1f, \"model\": \"%s\", \"delay_ms\": %.0f, \"pass_ms\": %.0f, \"stems\": [\"drums\", \"bass\", \"vocals\", \"other\"%s]}\n",
+                             (long long)std::time(nullptr), silent ? set.source.c_str() : s->playing == 'l' ? "line" : s->playing == 'm' ? "mic" : s->playing == 'f' ? "file" : "none", double(frames) / span, late, levels.level_db, levels.top_db, 20 * std::log10(s->peak.exchange(0) + 1e-6f),
+                             slow ? set.model.c_str() : t - asked > 30000000000 ? "failed" : "loading", lag * kPeriod * 1e-6, slow ? big.pass_ms() : 0., stems == 6 ? ", \"guitar\", \"piano\"" : "");
                 std::fclose(f);
                 std::rename(tmp.c_str(), status.c_str());
             }
-            frames_total += frames; frames = 0; late = 0; next_status = t + 1000000000;
+            frames_total += frames; frames = 0; next_status = t + 1000000000;
             reload();
             std::error_code e;
             const auto c = std::filesystem::last_write_time(cal, e);
@@ -395,18 +320,8 @@ int main(int argc, char** argv) try {
         }
     }
     quit = true;
-    worker.join();
     input.join();
-    if (s->failed) { std::fputs("The model reported an error\n", stderr); return 1; }
-    long count = 0;
-    int p50 = 0, p99 = 0;
-    for (; p50 < 399 && (count += hist[p50]) < hist_total * .5; ++p50) {}
-    count = 0;
-    for (; p99 < 399 && (count += hist[p99]) < hist_total * .99; ++p99) {}
-    if (s->rt_failed) std::puts("WARNING: could not get pinned cores or real-time priority.");
-    std::printf("blocks %ld, median %.2f ms, p99 %.2f ms\nfinished after their own block %ld, furthest behind %.3f ms, buffer %.1f ms\n"
-                "not hidden by the buffer %ld, skipped %ld\nframes %ld, drawing average %.2f ms, worst %.2f ms\n%s\n",
-                hist_total, (p50 + 1) * .02, (p99 + 1) * .02, over_total, worst_behind, kBuffer * kPeriod * 1e-6, late_total, s->skipped.load(),
-                frames_total, frames_total ? draw_sum / double(frames_total) : 0., draw_worst, late_total || s->skipped ? "FAIL" : "PASS");
+    if (s->rt_failed) std::puts("WARNING: could not get real-time priority.");
+    std::printf("missed blocks %ld\nframes %ld, drawing average %.2f ms, worst %.2f ms\n", late, frames_total, frames_total ? draw_sum / double(frames_total) : 0., draw_worst);
     return 0;
 } catch (const std::exception& e) { std::fprintf(stderr, "%s\n", e.what()); return 1; }
