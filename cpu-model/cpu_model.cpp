@@ -113,6 +113,7 @@ int main(int argc, char** argv) try {
             const long want = cell(0, 1), have = cell(0, 2).load(std::memory_order_acquire);
             if (want != 4 && want != 6) { k = have; rest(20000); continue; }
             if (have < k || have - k > 64) k = have > 0 ? have - 1 : 0;  // restarted, or hopelessly behind
+            if (cell(0, 7) && cell(0, 4) == want) { k = have; cell(0, 3) = now(); rest(3000); continue; }  // silence
             if (have == k) { rest(300); continue; }
             if (cell(kInStampAt, k % kIn).load(std::memory_order_acquire) != k + 1) { ++k; continue; }
             const std::int64_t a = now();

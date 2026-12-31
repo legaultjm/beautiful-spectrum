@@ -63,6 +63,7 @@ struct Shared {
     std::atomic<long> captured{0};                 // blocks received so far
     std::atomic<bool> rt_failed{false};
     std::atomic<char> want{'-'}, playing{'-'};    // a(uto), l(ine), m(ic), f(ile) or - for none
+    std::atomic<float> loud{0};                    // power above about 100 Hz over the last 30 ms
     std::atomic<float> peak{0};                    // loudest input sample since the last status
 };
 
@@ -79,6 +80,7 @@ static void capture(Shared& s, Big& big, const std::string& file, const std::str
     Lines lines(line_commands);
     long k = 0;
     Tone tone;
+    float low = 0;
     std::array<float, 256> heard;  // what the separator gets
     auto deliver = [&](const float* x, std::int64_t due) {
         float* m = s.mix.data() + k % kRing * 256;
@@ -87,6 +89,13 @@ static void capture(Shared& s, Big& big, const std::string& file, const std::str
             m[c * kBlock + i] = std::isfinite(v) ? std::clamp(v, -4.f, 4.f) : 0.f;
             if (std::abs(v) > s.peak) s.peak = std::abs(v);
         }
+        float power = 0;
+        for (int i = 0; i < kBlock; ++i) {
+            const float v = m[i] + m[kBlock + i];
+            low += .014f * (v - low);
+            power += (v - low) * (v - low) / kBlock;
+        }
+        s.loud = s.loud + .1f * (power - s.loud);
         std::copy_n(m, 256, heard.begin());
         if (s.playing == 'm') {  // the microphone sends one channel twice
             tone.process(heard.data(), kBlock);
@@ -211,6 +220,10 @@ int main(int argc, char** argv) try {
     double bank_width = 0;
     int stems = 0, lag = kPlain;       // stems drawn; blocks between sound and picture
     std::array<float, 6> share{};      // of each stem in the newest answer, to bridge a missing block
+    bool resting = false;              // silent room: the graphics chip waits
+    std::int64_t lit = 0;              // when the display last showed something
+    float hush = 0;                    // the room's own noise while resting
+    long awake = 0;                    // first block the model must have answered
     std::int64_t asked = 0;            // when sound began to arrive without an answer
     std::vector<float> correct;
     std::filesystem::file_time_type cal_seen{};
@@ -244,6 +257,15 @@ int main(int argc, char** argv) try {
         if (have != got) { got = have; heard = t; }
         if (const char p = s->playing; p != '-') { levels.mic = p == 'm'; levels.line = p == 'l'; }
         big.want(silent ? 0 : stems);
+        // Rests after 5 dark seconds. Sound wakes it 0.3 s before the picture gets there, so no color is lost.
+        if (!levels.dark() || silent) lit = t;
+        const float loud = s->loud;
+        if (!resting && t - lit > 5000000000) { resting = true; hush = loud; }
+        else if (resting) {
+            if (t - lit < 1000000000 || loud > 4 * hush + 1e-11f) { resting = false; awake = have; lit = t; }
+            hush = std::min(loud, hush * 1.001f + 1e-13f);  // follows a rising noise by a quarter dB a second
+        }
+        big.rest(resting);
         const int slow = big.delay(stems, t);  // 0 while the graphics chip isn't answering
         if (slow || silent || t - heard > 200000000) asked = t;
         // The delay follows the model only when it must, so that the picture runs evenly.
@@ -264,7 +286,7 @@ int main(int argc, char** argv) try {
                 for (int c = 0; c < 2 * stems; ++c) parts->feed(c, y + c * kBlock, kBlock);
                 continue;
             }
-            if (slow && !silent) ++late;
+            if (slow && !silent && !resting && stem_at >= awake) ++late;
             if (!slow) { share = {}; share[3] = 1; }  // all gray, drawn as one stem
             for (int c = 0; c < 2 * stems; ++c) {
                 for (int i = 0; i < kBlock; ++i) bridge[i] = x[c % 2 * kBlock + i] * share[c / 2];
@@ -300,9 +322,9 @@ int main(int argc, char** argv) try {
             const std::string tmp = status + ".tmp";
             // The demo program writes its own status, and the page shows whichever is newer.
             if (std::FILE* f = set.source == "demo" ? nullptr : std::fopen(tmp.c_str(), "w")) {
-                std::fprintf(f, "{\"time\": %lld, \"source\": \"%s\", \"fps\": %.1f, \"late_blocks\": %ld, \"level_db\": %.1f, \"scale_db\": %.1f, \"peak_db\": %.1f, \"model\": \"%s\", \"delay_ms\": %.0f, \"pass_ms\": %.0f, \"stems\": [\"drums\", \"bass\", \"vocals\", \"other\"%s]}\n",
+                std::fprintf(f, "{\"time\": %lld, \"source\": \"%s\", \"fps\": %.1f, \"late_blocks\": %ld, \"level_db\": %.1f, \"scale_db\": %.1f, \"peak_db\": %.1f, \"model\": \"%s\", \"delay_ms\": %.0f, \"pass_ms\": %.0f, \"resting\": %s, \"stems\": [\"drums\", \"bass\", \"vocals\", \"other\"%s]}\n",
                              (long long)std::time(nullptr), silent ? set.source.c_str() : s->playing == 'l' ? "line" : s->playing == 'm' ? "mic" : s->playing == 'f' ? "file" : "none", double(frames) / span, late, levels.level_db, levels.top_db, 20 * std::log10(s->peak.exchange(0) + 1e-6f),
-                             slow ? set.model.c_str() : t - asked > 30000000000 ? "failed" : "loading", lag * kPeriod * 1e-6, slow ? big.pass_ms() : 0., stems == 6 ? ", \"guitar\", \"piano\"" : "");
+                             slow ? set.model.c_str() : t - asked > 30000000000 ? "failed" : "loading", lag * kPeriod * 1e-6, slow ? big.pass_ms() : 0., resting ? "true" : "false", stems == 6 ? ", \"guitar\", \"piano\"" : "");
                 std::fclose(f);
                 std::rename(tmp.c_str(), status.c_str());
             }

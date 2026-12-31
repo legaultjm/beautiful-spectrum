@@ -20,7 +20,7 @@ A normal spectrum display shows how loud each pitch is. This one also shows **wh
 - **See-through stems.** Where drums, bass, vocals and other overlap, you see all of them.
 - **Separation on the graphics chip.** HTDemucs runs live there, with four stems, or six with guitar and piano. The picture is about 0.3 s behind the sound.
 - **Plug in anything.** A USB line input, or a measurement microphone that hears the room. It switches by itself.
-- **Always fills the display.** The height follows the music, so quiet songs look as good as loud ones. A silent room goes dark.
+- **Always fills the display.** The height follows the music, so quiet songs look as good as loud ones. A silent room goes dark, and the graphics chip rests.
 
 > **Status, December 2026:** sound in, separation, spectrum and drawing run live on the Orin. The LED panels and their ESP32 driver aren't built yet, so the picture shows on the admin page for now. The pictures here come from the real drawing code, playing made-up music.
 

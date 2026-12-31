@@ -81,6 +81,7 @@ public:
         drum_hit = std::max(drum_hit * std::exp(-dt / .09f), std::clamp((fast_ - slow_ - .04f) * 6, 0.f, 1.f));
     }
 
+    bool dark() const { return gate_ < .01f; }  // only room noise, so nothing is drawn
 private:
     static constexpr float kRange = 45;  // dB from bottom to top
     float gate_ = 0, loud_ = 0, mean_ = 0, var_ = 0, over_ = 0, low_ = 0, heard_ = 0, fast_ = 0, slow_ = 0;

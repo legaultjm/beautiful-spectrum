@@ -72,6 +72,8 @@ def main():
         end = int(link.head[2])
         if end < last: last = given = 0; tail = None  # the engine restarted
         if end == last: time.sleep(.002); continue
+        if link.head[7] and link.head[4] == have:  # silence: let the graphics chip rest
+            link.head[3] = time.monotonic_ns(); time.sleep(.005); continue
         start = time.monotonic(); last = end
         k = end - WINDOW + blocks
         x = link.sound[k % IN] * (link.in_stamp[k % IN] == k + 1)[:, None, None]
