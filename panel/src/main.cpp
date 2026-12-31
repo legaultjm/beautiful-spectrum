@@ -163,7 +163,7 @@ static void poke_orin() {
 static void voice_loop(void*) {
     voice.begin();
     bool was = false;
-    uint32_t poked = 0, next = millis() + 15000, missing_since = 0;  // after a start the Orin gets 15 s to join
+    uint32_t poked = 0, next = millis() + 25000, missing_since = 0;  // after a start the Orin gets 25 s to join; it takes up to 14
     for (;; delay(100)) {
         if (speak >= 0) { const bool v = speak; speak = -1; voice.say(v); }
         wifi_sta_list_t list{};
