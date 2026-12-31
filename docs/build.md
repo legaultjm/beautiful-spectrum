@@ -7,7 +7,7 @@ From a new Jetson Orin Nano to a running display. You need a Mac or PC for the d
 | Part | Used here | Notes |
 |---|---|---|
 | Computer | Jetson Orin Nano Developer Kit, 8 GB | With its own fan and 19 V supply |
-| Storage | microSD, 64 GB or larger, UHS-1 | Accurate mode alone takes about 6 GB |
+| Storage | microSD, 64 GB or larger, UHS-1 | The separation model and its software take about 6 GB |
 | Installer | USB stick, 16 GB or larger | Erased by the install |
 | Microphone | miniDSP UMIK-1 | The engine looks for this model. Each one has its own calibration file |
 | Line input | USB stereo line input | Any that Linux supports. Planned here: Cubilux RCA-to-USB-A cable. Not yet tried with real hardware |
@@ -67,10 +67,9 @@ After this there is no desktop: use the keyboard and monitor in text mode, or `s
 
 ```bash
 bash install.sh                # live engine and demo
-bash install.sh --accurate     # the same plus the bigger model
 ```
 
-It downloads the live model, builds the programs with the Orin's Arm code, puts everything in `~/spectrum`, installs the admin page, starts the services and shows the page's address. You can run it again after an update.
+It builds the programs, downloads the separation model (about 6 GB with its software), puts everything in `~/spectrum`, installs the admin page, starts the services and shows the page's address. You can run it again after an update.
 
 Open that address, `http://YOUR-ORIN:8080`, on a computer or phone in the same network. **The page has no password**, so keep it inside your home network.
 
@@ -101,7 +100,7 @@ Change them on the admin page, or edit `~/spectrum/config.json` with `sudo`. The
 
 | Try | Setting |
 |---|---|
-| The bigger model | `"model": "accurate"`, or `"accurate_6"` with guitar and piano |
+| Guitar and piano as own stems | `"model": "accurate_6"` |
 | Another look | `"layout": "outline"`, `"flames"`, `"waterfall"`, … |
 | Cleaner colors, fewer mixed ones | `"stem_focus"` from 0 to 100 |
 
@@ -111,7 +110,7 @@ Change them on the admin page, or edit `~/spectrum/config.json` with `sudo`. The
 |---|---|
 | No status file | `journalctl -u spectrum-engine -n 30` |
 | `source` is `none` | `arecord -l` should list the microphone or line input. Try another USB port and cable |
-| `late_blocks` grows | `sudo nvpmodel -q` should say MAXN SUPER, and nothing else should run on cores 3–5 |
-| `model` stays `instant` in accurate mode | `journalctl -u spectrum-big -n 30` |
+| `late_blocks` grows | `sudo nvpmodel -q` should say MAXN SUPER, and nothing else should use the graphics chip |
+| Bars stay gray, `model` is `loading` or `failed` | `journalctl -u spectrum-big -n 30` |
 
 To remove it: `sudo systemctl disable --now spectrum-engine spectrum-demo spectrum-big spectrum-web`, then delete those four files in `/etc/systemd/system/`, `/etc/sudoers.d/spectrum-web`, `/opt/spectrum-web`, `/var/lib/spectrum-web` and `~/spectrum`.

@@ -38,7 +38,7 @@ Test patterns come from whichever program is sending. Only one program sends at 
 | `layout` | `layers`, `mirror`, `ridges`, `flames`, `blended`, `sections` | `layers` |
 | `band_width` | 1 or 2, pixels per band | 1 |
 | `bass_width` | 2 to 10, in Hz. Lower separates the lowest notes better but reacts more slowly | 5 |
-| `model` | `instant`; `accurate` (HTDemucs on the graphics chip, whole display about 0.3 s late); `accurate_6` (the same with guitar and piano as own stems) | `instant` |
+| `model` | `accurate` (HTDemucs on the graphics chip, whole display about 0.3 s late) or `accurate_6` (the same with guitar and piano as own stems). Anything else counts as `accurate` | `accurate` |
 | `auto_scale` | true or false: fit the height to the music's recent loudness | true |
 | `scale_seconds` | 2 to 60, how slowly that fit follows | 10 |
 | `stem_focus` | 0 to 100, how strongly weak stems give way to the strongest in each band | 50 |
@@ -47,9 +47,9 @@ Test patterns come from whichever program is sending. Only one program sends at 
 
 ## Status
 
-The engine writes `/dev/shm/spectrum-status.json` once a second, by rename: `time` (Unix seconds), `source` (what is really playing: `line`, `mic`, `file`, `none` when nothing is available, or `off`), `fps`, `late_blocks`, `behind_ms`, `block_ms_p99`, `level_db`, `scale_db` (level at the top of the bars), `peak_db` (loudest input sample in that second; 0 is clipping, keep line input peaks below -6), `model` (the one really running: `instant` while the bigger one loads or if it fails), `delay_ms` (sound to picture), `pass_ms`, `filled_blocks` (blocks the bigger model missed), `stems` (list of stem names). It writes nothing while `source` is `demo`. `auto` uses a line input while it has music (it lets go after 5 s of silence), then the microphone, then the test songs. `line` never falls back: the display goes dark when nothing plays, and the source reads `none` if no line input is plugged in. `file` always plays the test songs. Treat it as stopped if `time` is over 3 s old.
+The engine writes `/dev/shm/spectrum-status.json` once a second, by rename: `time` (Unix seconds), `source` (what is really playing: `line`, `mic`, `file`, `none` when nothing is available, or `off`), `fps`, `late_blocks` (sound blocks the model missed), `level_db`, `scale_db` (level at the top of the bars), `peak_db` (loudest input sample in that second; 0 is clipping, keep line input peaks below -6), `model` (the one really running; `loading` until it answers; `failed` after 30 s of sound without an answer, while it keeps trying). The bars are gray meanwhile, `delay_ms` (sound to picture), `pass_ms`, `stems` (list of stem names). It writes nothing while `source` is `demo`. `auto` uses a line input while it has music (it lets go after 5 s of silence), then the microphone, then the test songs. `line` never falls back: the display goes dark when nothing plays, and the source reads `none` if no line input is plugged in. `file` always plays the test songs. Treat it as stopped if `time` is over 3 s old.
 
 ## Sharing the Orin
 
-- Separation owns cores 3–5. The web server and everything else stay on cores 0–2 at normal or lower priority (`AllowedCPUs=0-2` in its service).
+- Separation runs on the graphics chip. Cores 3–5 are free. The web server and the display programs stay on cores 0–2 at normal or lower priority (`AllowedCPUs=0-2` in its service).
 - Timing runs hold the lock `~/spectrum/orin.lock`. Take the same lock with `flock` before anything heavy: installs, builds, load tests, restarts, or power and fan changes. If it is busy, wait. Editing and reading files needs no lock.
