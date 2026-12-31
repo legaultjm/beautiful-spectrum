@@ -174,6 +174,24 @@ check("own extra color is kept", setting(colors={"guitar": "#111111"}) == 200 an
 Path(CONFIG).write_text(json.dumps({"colors": {**four, "guitar": "bad", "strings": "#222222"}}))
 check("a bad or unknown color leaves the others alone", setting(model="accurate_6") == 200 and on_disk()["colors"] == {**four, "guitar": "#00E0FF", "piano": "#A040FF", "strings": "#222222"})
 
+# Color sets
+clean, original = ({k: v for k, v in s["colors"].items()} for s in json.loads(ask("GET", "/api/settings")[1])["color_sets"])
+check("two complete color sets", all(list(s) == ["drums", "bass", "vocals", "other", "guitar", "piano"] and all(len(c) == 7 for c in s.values()) for s in (clean, original)))
+Path(CONFIG).write_text("{}")
+check("a set saves all six colors", all(setting(colors=s) == 200 and on_disk()["colors"] == s for s in (clean, original)))
+def fills(colors):  # guitar and piano, as shown and as saved with accurate_6, for a file with only these colors
+    Path(CONFIG).write_text(json.dumps({"colors": colors}))
+    shown = json.loads(ask("GET", "/api/settings")[1])["settings"]["colors"]
+    ok = "piano" not in on_disk()["colors"] and setting(model="accurate_6") == 200 and on_disk()["colors"] == shown
+    return ok and (shown["guitar"], shown["piano"])
+four_of = lambda s: {k: s[k] for k in ("drums", "bass", "vocals", "other")}
+got = [fills(four_of(clean)), fills({k: v.lower() for k, v in four_of(clean).items()}), fills({**four_of(clean), "guitar": clean["guitar"]}), fills(four_of(original)),
+       fills({**four_of(clean), "drums": "#123456"}), fills({**four_of(clean), "guitar": "#123456"}), fills({})]
+mix, old = (clean["guitar"], clean["piano"]), (original["guitar"], original["piano"])
+check("guitar and piano are filled in from the matching set", got == [mix, mix, mix, old, old, ("#123456", old[1]), old], got)
+Path(CONFIG).write_text(json.dumps({"colors": four_of(original)}))
+check("a set and accurate_6 in one save", setting(model="accurate_6", colors=four_of(clean)) == 200 and on_disk()["colors"] == clean)
+
 # Engine status
 def engine_says(**fields):
     Path(CONFIG + ".status").write_text(json.dumps({"time": int(time.time()) + 1, "source": "line", "fps": 60.0, "level_db": -20.5, **fields}))

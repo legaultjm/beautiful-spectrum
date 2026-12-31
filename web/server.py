@@ -38,6 +38,11 @@ LAYOUTS = [
     {"id": "sections", "label": "Sections", "scale": "zones"},
 ]
 MODELS = ["accurate", "accurate_6"]  # four or six stems; same names as in the engine
+# Ready-made stem colors. Add a line here for another set; the page shows them in this order.
+COLOR_SETS = [
+    {"id": "clean", "label": "Clean mix", "colors": {"drums": "#FF1048", "bass": "#1830FF", "vocals": "#D818FF", "other": "#70FFF0", "guitar": "#00A8FF", "piano": "#FFA8F0"}},
+    {"id": "original", "label": "Original", "colors": {"drums": "#FFB000", "bass": "#2060FF", "vocals": "#FF2D95", "other": "#20E070", "guitar": "#00E0FF", "piano": "#A040FF"}},
+]
 LINE_MODES = ["live", "max", "slow"]
 SOURCES = ["auto", "line", "mic", "file", "demo", "off"]
 DEFAULTS = {
@@ -114,7 +119,11 @@ def settings(raw):
     out = {k: raw[k] if k in raw and valid(k, raw[k]) else d for k, d in DEFAULTS.items()}
     # Color by color, so that one bad or unknown entry does not reset the others.
     given = raw["colors"] if isinstance(raw.get("colors"), dict) else {}
-    out["colors"] = {k: given[k] if color(given.get(k)) else d for k, d in ALL_COLORS.items()}
+    four = {k: given[k] if color(given.get(k)) else d for k, d in DEFAULTS["colors"].items()}
+    extra = {k: given[k] for k in EXTRA_COLORS if color(given.get(k))}
+    # Guitar and piano that are not saved yet come from the set that the other colors belong to, if any.
+    fits = [s["colors"] for s in COLOR_SETS if all(s["colors"][k].upper() == v.upper() for k, v in {**four, **extra}.items())]
+    out["colors"] = {**four, **{k: (fits or [EXTRA_COLORS])[0][k] for k in EXTRA_COLORS}, **extra}
     return out
 
 
@@ -127,11 +136,11 @@ def save(change):
             raise ValueError(f"invalid setting: {key[:40]}")
     with config_lock:
         raw = load_raw()
-        new = {**raw, **settings(raw), **change}
-        old = raw["colors"] if isinstance(raw.get("colors"), dict) else {}
+        old = {**(raw["colors"] if isinstance(raw.get("colors"), dict) else {}), **change.get("colors", {})}
+        now = settings({**raw, "colors": old})
+        new = {**raw, **now, **change}
         extra = new["model"] == "accurate_6"
-        known = {k: v for k, v in settings(raw)["colors"].items() if k in DEFAULTS["colors"] or k in old or extra}
-        new["colors"] = {**old, **known, **change.get("colors", {})}
+        new["colors"] = {**old, **{k: v for k, v in now["colors"].items() if k in DEFAULTS["colors"] or k in old or extra}}
         fd, tmp = tempfile.mkstemp(dir=CONFIG.parent, prefix=".config-")
         try:
             with os.fdopen(fd, "w") as f:
@@ -372,7 +381,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             with config_lock:
                 now = settings(load_raw())
-            return self.send(200, {"settings": now, "layouts": LAYOUTS, "sources": SOURCES, "models": MODELS})
+            return self.send(200, {"settings": now, "layouts": LAYOUTS, "sources": SOURCES, "models": MODELS, "color_sets": COLOR_SETS})
         if path == "/api/frames":
             return self.frames()
         self.send(404, {"error": "not found"})

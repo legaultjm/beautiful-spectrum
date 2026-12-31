@@ -34,13 +34,14 @@ input[type=color]{width:64px;height:36px;padding:2px;background:#262b33;border:1
 <label>Band width <select name="band_width"><option value="1">1 pixel</option><option value="2">2 pixels</option></select></label>
 <label>Bass <span><input name="bass_width" type="range" min="2" max="10" step="0.5" aria-label="Bass detail to bass speed" aria-describedby="bassnote"><span class="ends"><span>Bass detail</span><span>Bass speed</span></span><small id="bassnote">Has no effect on the demo.</small></span></label>
 <label>Brightness <input name="brightness" type="range" min="0" max="1" step="0.01"></label>
+<label>Color set <span><select name="color_set" aria-describedby="setnote"></select><small id="setnote">Clean mix has no orange or green, so overlaps don't turn brown.</small></span></label>
 <label>Drums <input type="color" name="drums"></label><label>Bass <input type="color" name="bass"></label><label>Vocals <input type="color" name="vocals"></label><label>Other <input type="color" name="other"></label><label data-extra>Guitar <input type="color" name="guitar"></label><label data-extra>Piano <input type="color" name="piano"></label>
 </form><p id="said" role="status"></p></section>
 <section><h2>Engine</h2><dl id="engine"></dl><h2>Services</h2><dl id="units"></dl></section>
 <section><h2>Orin</h2><dl id="stats"></dl><div id="acts"><button data-a="restart-engine">Restart engine</button><button data-a="restart-web">Restart this page</button><button data-a="reboot">Restart Orin</button><button data-a="poweroff">Shut down Orin</button></div></section>
 </div></main><script>
 const $=id=>document.getElementById(id),STEMS=['drums','bass','vocals','other'],EXTRA=['guitar','piano'],stems=()=>cfg&&cfg.model==='accurate_6'?[...STEMS,...EXTRA]:STEMS,form=$('form'),stage=$('stage'),leds=$('leds'),scale=$('scale'),g=leds.getContext('2d'),sg=scale.getContext('2d');
-let cfg=null,layouts=[],engineOn=false,live=null,liveAt=-1e9,dirty=true,size=[128,32],zoneCount=4,mask=null,panel=null,shown='',axisKey='';
+let cfg=null,layouts=[],sets=[],engineOn=false,live=null,liveAt=-1e9,dirty=true,size=[128,32],zoneCount=4,mask=null,panel=null,shown='',axisKey='';
 // Linear light to sRGB, one entry per byte value. LEDs at 40% are bright but a screen at 40% is dull, so the preview is
 // lifted by 1/sqrt(brightness): the slider still shows, and nothing clips because frames never exceed the brightness.
 let SRGB,lift=0;function curve(b){b=Math.max(b,.01);if(b===lift)return;lift=b;SRGB=Uint8ClampedArray.from({length:256},(_,i)=>{const v=Math.min(1,i/255/Math.sqrt(b));return 255*(v<=.0031308?12.92*v:1.055*v**(1/2.4)-.055)})}curve(1);
@@ -154,13 +155,14 @@ document.addEventListener('visibilitychange',()=>document.hidden&&lag&&lag.stop(
 
 const secs=()=>$('secs').textContent=form.scale_seconds.value+' seconds';form.scale_seconds.oninput=secs;
 function fillForm(){if(![...form.source.options].some(o=>o.value===cfg.source))form.source.add(new Option(SOURCES[cfg.source]||cfg.source,cfg.source));$('sourcenote').hidden=cfg.source!=='auto';curve(cfg.brightness);document.querySelectorAll('[data-extra]').forEach(l=>l.hidden=cfg.model!=='accurate_6');for(const k of['source','model','layout','band_width','bass_width','brightness','fill','scale_seconds','stem_focus'])form[k].value=cfg[k];form.auto_scale.checked=cfg.auto_scale;$('scalerow').hidden=!cfg.auto_scale;secs();form.total_line.checked=cfg.total_line;$('fillrow').hidden=cfg.layout!=='outline';$('linerow').hidden=!cfg.total_line;$('reset').hidden=cfg.total_line_mode!=='max';
- document.querySelectorAll('[data-line]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.line===cfg.total_line_mode));for(const s of[...STEMS,...EXTRA])form[s].value=cfg.colors[s];lagReady();shown='';dirty=true;axisKey=''}
-async function load(){try{const r=await fetch('/api/settings');if(!r.ok)throw 0;const j=await r.json();cfg=j.settings;layouts=j.layouts;
+ document.querySelectorAll('[data-line]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.line===cfg.total_line_mode));for(const s of[...STEMS,...EXTRA])form[s].value=cfg.colors[s];
+ const set=sets.find(s=>Object.keys(s.colors).every(k=>s.colors[k].toUpperCase()===cfg.colors[k].toUpperCase()));form.color_set.replaceChildren(...sets.map(s=>new Option(s.label,s.id)),...set?[]:[new Option('Custom','')]);form.color_set.value=set?set.id:'';lagReady();shown='';dirty=true;axisKey=''}
+async function load(){try{const r=await fetch('/api/settings');if(!r.ok)throw 0;const j=await r.json();cfg=j.settings;layouts=j.layouts;sets=j.color_sets;
  form.source.replaceChildren(...j.sources.map(s=>new Option(SOURCES[s]||s,s)));form.model.replaceChildren(...j.models.map(m=>new Option(MODELS[m]||m,m)));form.layout.replaceChildren(...layouts.map(l=>new Option(l.label,l.id)));fillForm()}catch{setTimeout(load,2000)}}
 const post=(url,body)=>fetch(url,{method:'POST',headers:{'X-Spectrum':'1','Content-Type':'application/json'},body:JSON.stringify(body||{})});
 form.onsubmit=e=>e.preventDefault();
 async function save(body){try{const r=await post('/api/settings',body),j=await r.json();if(!r.ok)throw j.error;cfg=j.settings;$('said').textContent='Saved'}catch(x){$('said').textContent=typeof x==='string'?'Not saved: '+x:'Not saved: could not reach the Orin'}if(cfg)fillForm()}
-form.onchange=e=>{const t=e.target,k=t.name,v=t.value;save([...STEMS,...EXTRA].includes(k)?{colors:{[k]:v.toUpperCase()}}:{[k]:t.type==='checkbox'?t.checked:t.type==='range'||k==='band_width'?+v:v})};
+form.onchange=e=>{const t=e.target,k=t.name,v=t.value;if(k==='color_set'){const s=sets.find(s=>s.id===v);if(s)save({colors:s.colors});return}save([...STEMS,...EXTRA].includes(k)?{colors:{[k]:v.toUpperCase()}}:{[k]:t.type==='checkbox'?t.checked:t.type==='range'||k==='band_width'?+v:v})};
 document.querySelectorAll('[data-line]').forEach(b=>b.onclick=()=>save({total_line_mode:b.dataset.line}));$('reset').onclick=()=>save({total_line_reset:cfg.total_line_reset+1});
 document.querySelectorAll('[data-a]').forEach(b=>b.onclick=async()=>{const a=b.dataset.a,ask={'restart-engine':'Restart the engine and its separation model? The display stops for a few seconds, then the bars are gray until the model has loaded.',reboot:'Restart the Orin? Anything running on it stops.',poweroff:'Shut down the Orin? You will need to turn it on by hand.'}[a];if(ask&&!confirm(ask))return;
  try{const r=await post('/api/action/'+a);$('net').textContent=r.ok?'Sent. Reconnecting…':'The Orin refused that'}catch{$('net').textContent='Could not reach the Orin'}});
