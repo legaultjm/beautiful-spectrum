@@ -262,7 +262,7 @@ int main(int argc, char** argv) try {
         const float loud = s->loud;
         if (!resting && t - lit > 5000000000) { resting = true; hush = loud; }
         else if (resting) {
-            if (t - lit < 1000000000 || loud > 4 * hush + 1e-11f) { resting = false; awake = have; lit = t; }
+            if (t - lit < 1000000000 || loud > 10 * hush + 1e-11f) { resting = false; awake = have; lit = t; }
             hush = std::min(loud, hush * 1.001f + 1e-13f);  // follows a rising noise by a quarter dB a second
         }
         big.rest(resting);

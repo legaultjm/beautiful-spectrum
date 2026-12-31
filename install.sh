@@ -36,6 +36,8 @@ assert torch.cuda.is_available(), "PyTorch can't use the graphics chip"
 for name in ("htdemucs", "htdemucs_6s"): get_model(name)  # downloads the weights
 print("The separation models are ready on", torch.cuda.get_device_name(0))
 PY
+# Prepares the faster version of both models once; without it, the bars stay gray for minutes at the first start.
+TORCHINDUCTOR_CACHE_DIR="$DIR/gpu-cache" "$ENV/bin/python" engine/big_model.py --prepare
 sudo systemctl daemon-reload
 sudo systemctl enable "${UNITS[@]}"
 sudo systemctl restart "${UNITS[@]}"

@@ -6,6 +6,7 @@ After=spectrum-engine.service
 User=@USER@
 WorkingDirectory=@DIR@/engine
 Environment=HF_HUB_OFFLINE=1
+Environment=TORCHINDUCTOR_CACHE_DIR=@DIR@/gpu-cache
 ExecStart=@DIR@/gpu-env/bin/python @DIR@/engine/big_model.py
 AllowedCPUs=0-2
 Nice=5
